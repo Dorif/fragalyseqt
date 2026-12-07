@@ -21,16 +21,16 @@ While both formats encapsulate forensic STR typing profiles, DDEM v0.9 differs s
 | :--- | :--- | :--- | :--- |
 | **Root Element** | `<CODISImportFile>` | `<NDNADImportFile>` | Root container aligned with the NDNAD schema specification. |
 | **Target Namespace** | Default or CODIS schema namespace | `urn:NDNADImportFile-schema` | Explicit namespace qualification required on all elements. |
-| **Header Version** | `<HEADERVERSION>3.2</HEADERVERSION>` | `<HEADERVERSION>0.9</HEADERVERSION>` | Numeric format constrained to `xsd:decimal` (totalDigits=2, fractionDigits=1). |
+| **Header Version** | `<HEADERVERSION>3.2</HEADERVERSION>` | `<HEADERVERSION>0.9</HEADERVERSION>` | Numeric format constrained to `xsd:decimal` (`totalDigits=2`, `fractionDigits=1`); `0.9` is conventional (no XSD enumeration). |
 | **Message Type** | `<MESSAGETYPE>` | `<MESSAGETYPE>Import</MESSAGETYPE>` | Strictly constrained to enumeration `"Import"`. |
 | **Destination Lab Tag** | `<DESTINATIONORI>` | `<DESTINATIONLAB>` | Renamed element representing the recipient laboratory identifier (max 10 chars). |
 | **Source Lab Tag** | `<SOURCEORI>` | `<SOURCELAB>` | Renamed element representing the sender laboratory identifier (max 10 chars). |
 | **Specimen Category** | Free-text / Standard CODIS Categories (e.g., `Forensic Unknown`, `Convicted Offender`) | Strict enumeration of 22 Chinese forensic categories (`SpecimenCategoryType`) | Requires exact Chinese Simplified characters (e.g., `嫌疑人`, `受害人`, `未知样本`). |
 | **Batch / Kit Metadata** | Often placed at file or specimen level | Supported at header level and explicitly assigned per locus via XML attributes | `<LOCUS BATCHID="..." KIT="...">` embeds run metadata directly into each locus element. |
-| **Locus Name List** | Broad list of international STR loci | Strict enumeration of 22 supported loci (`LocusNameType`) | Limited to predefined national database markers. |
+| **Locus Name List** | Broad list of international STR loci | Strict enumeration of 21 supported locus names (`LocusNameType`) | Limited to 19 autosomal STR loci plus two spellings of the sex marker (`AMEL`, `Amelogenin`). |
 | **PCR Kit List** | Flexible string | Strict enumeration of 15 commercial STR multiplex kits (`KitType`) | Constrained to validated domestic and international STR systems. |
 | **Allele Required Flag** | Not present | Attribute `ALLELEREQUIRED` on `<ALLELE>` (default: `false`) | Boolean flag indicating whether the allele is obligate during database searching. |
-| **Uniqueness Constraints** | Handled at database ingestion level | Enforced by `<xsd:unique>` in XML schema | Schema guarantees unique `SPECIMENID` per file and unique `LOCUSNAME` per specimen. |
+| **Uniqueness Constraints** | Handled at database ingestion level | Enforced by `<xsd:unique>` in XML schema | Schema guarantees unique `SPECIMENID` per file and string-unique `LOCUSNAME` per specimen. |
 
 ---
 
@@ -63,8 +63,8 @@ While both formats encapsulate forensic STR typing profiles, DDEM v0.9 differs s
 The document root `<NDNADImportFile>` mandates an exact sequence of header tags followed by one or more specimen elements:
 
 1. **`<HEADERVERSION>`** *(Optional, minOccurs=0, maxOccurs=1)*:
-   - Type: `DDEMHeaderVersionType` (`xsd:decimal`, max 2 digits, 1 decimal place).
-   - Expected value: `0.9`.
+   - Type: `DDEMHeaderVersionType` (`xsd:decimal`, `totalDigits=2`, `fractionDigits=1`).
+   - Conventional value: `0.9` (not restricted by an XSD enumeration; the schema enforces only the decimal precision).
 2. **`<MESSAGETYPE>`** *(Mandatory, minOccurs=1, maxOccurs=1)*:
    - Type: `DDEMMessageType` (`xsd:string`, fixed length 6).
    - Permitted enumeration: `"Import"`.
@@ -79,13 +79,16 @@ The document root `<NDNADImportFile>` mandates an exact sequence of header tags 
    - User account or identifier of the analyst/operator submitting the batch.
 6. **`<SUBMITDATETIME>`** *(Mandatory, minOccurs=1, maxOccurs=1)*:
    - Type: `NDNADImportDate` (`xsd:dateTime`, ISO-8601 format: `YYYY-MM-DDThh:mm:ss`).
-   - Must fall within the range `1900-01-01T00:00:00` to `2079-06-06T00:00:00`.
+   - Must fall strictly inside the open interval `1900-01-01T00:00:00` to `2079-06-06T00:00:00` (`minExclusive` / `maxExclusive`; the two boundary timestamps themselves are invalid).
 7. **`<BATCHID>`** *(Optional, minOccurs=0, maxOccurs=1)*:
    - Type: `BatchIDType` (`xsd:string`, length 0 to 32 chars).
    - Overall analytical batch, run plate, or processing session identifier.
 8. **`<KIT>`** *(Optional, minOccurs=0, maxOccurs=1)*:
-   - Type: `KitType` (`xsd:string`, length 0 to 32 chars).
-   - Default STR amplification kit identifier, selected from the enumerated `KitType` list.
+   - Type: `KitType` (`xsd:string`, length 0 to 32 chars, restricted by enumeration).
+   - Default STR amplification kit identifier, selected from the enumerated `KitType` list. Although `minLength=0` is declared on the base restriction, an empty string `""` is rejected by the enumeration; omit `<KIT>` when no kit is specified.
+
+---
+
 ### 3.2. Specimen Element (`<SPECIMEN>`)
 
 Each `<SPECIMEN>` element (minOccurs=1, maxOccurs=unbounded) encapsulates an individual STR DNA profile.
@@ -101,7 +104,7 @@ Each `<SPECIMEN>` element (minOccurs=1, maxOccurs=unbounded) encapsulates an ind
 
 #### Attributes of `<SPECIMEN>`:
 - **`CASEID`** *(Optional, `CaseIDType`)*: Alphanumeric case identifier string (max 32 characters).
-- **`SOURCEID`** *(Optional, `SourceIDType`)*: Enumeration (`"Yes"`, `"No"`, `"N/A"`), indicating whether the donor source is known.
+- **`SOURCEID`** *(Optional, `SourceIDType`)*: Enumeration (`"Yes"`, `"No"`, `"N/A"`), indicating whether the donor source is known. Despite `minLength=0` on the type, an empty string `""` is rejected by the enumeration; omit the attribute when unset.
 - **`PARTIAL`** *(Optional, `xsd:boolean`)*: Boolean flag (`true` / `false` / `1` / `0`) indicating whether the genetic profile is partial.
 
 #### Child Elements of `<SPECIMEN>`:
@@ -115,7 +118,7 @@ Each `<SPECIMEN>` element (minOccurs=1, maxOccurs=unbounded) encapsulates an ind
    - Type: `SpecimenCommentType` (`xsd:string`, length 0 to 255 chars).
    - Free-text commentary, sample description, or bench notes.
 4. **`<LOCUS>`** *(Mandatory, minOccurs=1, maxOccurs=40)*:
-   - Contains locus typing and allele call information.
+   - Contains locus typing and allele call information. Because `UNIQUE_LOCI` forbids duplicate `<LOCUSNAME>` values and `LocusNameType` has 21 entries, a schema-valid specimen can contain at most 21 `<LOCUS>` elements in practice (at most 20 if only one amelogenin spelling is used).
 
 ---
 
@@ -139,18 +142,18 @@ Each specimen contains between 1 and 40 `<LOCUS>` elements:
 
 #### Attributes of `<LOCUS>`:
 - **`BATCHID`** *(Optional, `BatchIDType`)*: Specific processing batch or analytical plate ID (max 32 chars).
-- **`KIT`** *(Optional, `KitType`)*: STR amplification kit used for this specific locus (selected from `KitType` enumeration).
+- **`KIT`** *(Optional, `KitType`)*: STR amplification kit used for this specific locus (selected from `KitType` enumeration; omit the attribute instead of passing `""`).
 
 #### Child Elements of `<LOCUS>`:
 1. **`<LOCUSNAME>`** *(Mandatory, minOccurs=1, maxOccurs=1)*:
    - Type: `LocusNameType` (`xsd:string`, length 1 to 10 chars).
-   - Must match one of the recognized loci defined in the schema (see Section 4.2). Locus names cannot repeat within a single specimen (enforced by `<xsd:unique name="UNIQUE_LOCI">`).
+   - Must match one of the 21 recognized locus names defined in the schema (see Section 4.2). Identical `<LOCUSNAME>` strings cannot repeat within a single specimen (enforced by `<xsd:unique name="UNIQUE_LOCI">`).
 2. **`<READINGBY>`** *(Mandatory, minOccurs=1, maxOccurs=1)*:
    - Type: `DDEMUserType` (`xsd:string`, length 1 to 20 chars).
    - Identifier of the analyst who confirmed or reviewed this locus call.
 3. **`<READINGDATETIME>`** *(Mandatory, minOccurs=1, maxOccurs=1)*:
    - Type: `NDNADImportDate` (`xsd:dateTime`, `YYYY-MM-DDThh:mm:ss`).
-   - Timestamp when the locus interpretation was finalized.
+   - Timestamp when the locus interpretation was finalized; must lie strictly between `1900-01-01T00:00:00` and `2079-06-06T00:00:00` (`minExclusive` / `maxExclusive`).
 4. **`<ALLELE>`** *(Mandatory, minOccurs=1, maxOccurs=8)*:
    - Sequence of between 1 and 8 allele calls for the locus.
 
@@ -207,7 +210,7 @@ DDEM v0.9 strictly restricts `<SPECIMENCATEGORY>` to 22 standardized Simplified 
 
 ### 4.2. Supported STR Loci (`LocusNameType`)
 
-The DDEM v0.9 schema specification defines 22 valid enumeration strings for `LocusNameType`:
+The DDEM v0.9 schema specification defines **21** valid enumeration strings for `LocusNameType` (19 autosomal STR loci plus two spellings of the sex-determining marker):
 
 1. `AMEL`
 2. `Amelogenin`
@@ -231,13 +234,13 @@ The DDEM v0.9 schema specification defines 22 valid enumeration strings for `Loc
 20. `D22S1045`
 21. `D2S441`
 
-*(Note: While some companion reference tables list `D6S1043`, the DDEM v0.9 schema strict enumeration restricts the valid set to the 22 names above. Inclusion of unlisted markers will fail schema validation).*
+*(Notes: (1) Both `AMEL` and `Amelogenin` represent the same sex-determining locus. Because `UNIQUE_LOCI` compares `<LOCUSNAME>` strings literally, XSD validation alone does not block having both in one specimen, so exporting applications should emit only one spelling per specimen. (2) Markers outside these 21 names — such as `D6S1043`, `D12S391`, `D1S1656`, `D10S1248`, `SE33`, Y-STRs, or X-STRs — are not permitted in DDEM v0.9 and will fail schema validation.)*
 
 ---
 
 ### 4.3. Supported PCR Amplification Kits (`KitType`)
 
-The `KitType` simple type defines exact string enumerations for commercial STR typing kits. **String padding (leading/trailing whitespace) present in the XSD specification must be preserved verbatim**:
+The `KitType` simple type defines 15 exact string enumerations for commercial STR typing kits. **String padding (leading/trailing whitespace) present in the schema must be preserved verbatim.** Although the type declares `minLength="0"`, the enumeration does not contain an empty string, so `""` is invalid and optional `<KIT>` elements or `KIT` attributes must be omitted when unspecified:
 
 | # | Schema Enumeration Value (`KitType`) | Kit Manufacturer / Origin |
 |---|:---|:---|
@@ -263,17 +266,29 @@ The `KitType` simple type defines exact string enumerations for commercial STR t
 
 A valid DDEM v0.9 document must satisfy all of the following criteria:
 
-1. **Namespace Conformance**: Root element must declare `xmlns="urn:NDNADImportFile-schema"`.
+1. **Namespace Conformance**: Root element must declare `xmlns="urn:NDNADImportFile-schema"`. All child elements are namespace-qualified (`elementFormDefault="qualified"`), whereas XML attributes (`CASEID`, `SOURCEID`, `PARTIAL`, `BATCHID`, `KIT`, `ALLELEREQUIRED`) remain unqualified.
 2. **Global Uniqueness of Specimens**: Each `<SPECIMENID>` within a file must be unique (`UNIQUE_SPEC`).
-3. **Locus Uniqueness within Specimen**: Within any single `<SPECIMEN>`, no `<LOCUSNAME>` may appear more than once (`UNIQUE_LOCI`).
-4. **Field Length Restrictions**:
+3. **Locus Uniqueness within Specimen**: Within any single `<SPECIMEN>`, no `<LOCUSNAME>` string may appear more than once (`UNIQUE_LOCI`). At the application level, avoid emitting both `AMEL` and `Amelogenin` for the same specimen.
+4. **Occurrence Limits**:
+   - `<SPECIMEN>`: 1 to unbounded (`minOccurs="1"`, `maxOccurs="unbounded"`).
+   - `<LOCUS>`: declared as 1–40 per specimen (`minOccurs="1"`, `maxOccurs="40"`), effectively capped at 21 by `UNIQUE_LOCI` and `LocusNameType` (20 when using a single amelogenin spelling).
+   - `<ALLELE>`: 1–8 per locus (`minOccurs="1"`, `maxOccurs="8"`).
+   - *(Schema quirk: the inner sequence inside `<LOCUS>` carries `maxOccurs="32"` in the schema definition, though generators should always emit a single `<LOCUSNAME>`, `<READINGBY>`, `<READINGDATETIME>`, `<ALLELE>+` group per `<LOCUS>`.)*
+5. **Field Length, Enumeration, and Timestamp Restrictions**:
    - `SPECIMENID`: 1–24 characters.
    - `DESTINATIONLAB` / `SOURCELAB`: 1–10 characters.
    - `SUBMITBYUSERID` / `READINGBY`: 1–20 characters.
    - `ALLELEVALUE`: 1–10 characters.
    - `CASEID` / `BATCHID`: 0–32 characters.
    - `SPECIMENCOMMENT`: 0–255 characters.
-5. **Mandatory Sequence Order**: All child elements must appear in the exact chronological sequence prescribed by the XSD `<xsd:sequence>` definitions.
+   - `HEADERVERSION`: `xsd:decimal` (`totalDigits=2`, `fractionDigits=1`); conventional value `0.9`.
+   - `KIT` / `SOURCEID`: must match an enumeration value verbatim (empty string `""` is invalid; omit the element or attribute when unset).
+   - `SUBMITDATETIME` / `READINGDATETIME`: strictly open interval `(1900-01-01T00:00:00, 2079-06-06T00:00:00)` (`minExclusive` / `maxExclusive`).
+6. **Mandatory Sequence Order**: All child elements must appear in the exact sequence prescribed by the XSD `<xsd:sequence>` definitions.
+
+### Scope Note: Relationship to GB/T 26237.14-2023
+
+DDEM v0.9 is a legacy compact genotype-import format with closed whitelists (`LocusNameType`, `KitType`, `SpecimenCategoryType`) and cannot be arbitrarily extended with extra loci or raw CE curves without breaking DDEM v0.9 validators. For modern national biometric DNA exchange — including expanded autosomal STR sets (28+ loci), Y-STR, X-STR, unlimited mixture alleles, explicit locus statuses (`SilentAllele`, `NotDetermined`), and raw capillary electrophoresis data (electropherograms, ILS calibration, panels, and bins) — refer to the separate specification `GBT_26237_14_2023_CE_SPECIFICATION.md`.
 
 ---
 
