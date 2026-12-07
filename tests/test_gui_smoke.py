@@ -39,6 +39,7 @@ from pyqtgraph.Qt.QtGui import QAction  # noqa: E402
 from fragalyseqt.main import FragalyseApp, configure_application  # noqa: E402
 import fragalyseqt  # noqa: E402
 from fragalyseqt import fragalyseqt as fq
+from fragalyseqt import sizestdeditor  # noqa: E402
 from fragalyseqt.fragalyseqt import ifacemsg
 
 _KIT_DIR = os.path.join(
@@ -293,3 +294,169 @@ def test_application_identifies_itself_to_the_desktop(qapp):
          qapp.setOrganizationName(saved[3]),
          qapp.setDesktopFileName(saved[4]),
          qapp.setWindowIcon(saved[5]))
+
+
+def _isolated_sizestandards(tmp_path, monkeypatch):
+    """Point fragalyseqt at a throwaway copy of sizestandards.xml and dict."""
+    from shutil import copy2
+
+    xml_copy = str(tmp_path / "sizestandards.xml")
+    copy2(fq._SIZESTANDARDS_DEFAULT, xml_copy)
+    monkeypatch.setattr(fq, "_SIZESTANDARDS", xml_copy)
+    monkeypatch.setattr(fq, "size_standards", dict(fq.size_standards))
+    return xml_copy
+
+
+def test_add_size_standard_updates_open_tabs_immediately(
+        main_window, tmp_path, monkeypatch):
+    # Regression: add_size_standard() used to reference a nonexistent
+    # `s.ladder_combo` attribute instead of `s.ILS`, raising AttributeError
+    # whenever a tab was open so newly added standards did not appear in the
+    # dropdown until the application was restarted.
+    xml_path = _isolated_sizestandards(tmp_path, monkeypatch)
+    dialogs = []
+    monkeypatch.setattr(
+        fq, "msgbox",
+        lambda header, msg, kind: dialogs.append((header, msg, kind)),
+    )
+
+    idx1 = main_window._load_file(_SAMPLE_HID)
+    idx2 = main_window._load_file(_SAMPLE_HID_2)
+    tab1 = main_window.file_states[idx1]
+    tab2 = main_window.file_states[idx2]
+
+    tab1.ILS.setValue("GS500LIZ")
+    tab2.ILS.setValue("GS600LIZ")
+
+    new_name = "TestCustomStd_450"
+
+    class FakeEditor:
+        def __init__(self, parent, msgs, existing_names=None):
+            assert "GS600LIZ" in set(existing_names or ())
+
+        def exec(self):
+            return True
+
+        def get_data(self):
+            return {
+                "name": new_name,
+                "channel": "DATA105",
+                "sizes": "50 100 200 300 450",
+            }
+
+    monkeypatch.setattr(fq, "SizeStandardEditor", FakeEditor)
+    main_window.add_size_standard()
+
+    # Global registry and XML file updated
+    assert new_name in fq.size_standards
+    assert fq.size_standards[new_name] == {
+        "channel": "DATA105",
+        "sizes": [50, 100, 200, 300, 450],
+    }
+    tree = fq.xmlparse(xml_path)
+    xml_names = [el.get("name") for el in tree.getroot().findall("Ladder")]
+    assert xml_names.count(new_name) == 1
+
+    # Every open tab immediately lists the new standard and keeps its selection
+    for tab, expected_selected in ((tab1, "GS500LIZ"), (tab2, "GS600LIZ")):
+        items = [tab.ILS.itemText(i) for i in range(tab.ILS.count())]
+        assert new_name in items
+        assert tab.ILS.currentText() == expected_selected
+
+    # Success confirmation dialog shown
+    assert dialogs == [("", ifacemsg.get("stdadded"), 0)]
+
+
+def test_size_standard_editor_rejects_duplicate_name(qtbot, monkeypatch):
+    # Entering a name that already exists must warn the user, keep the dialog
+    # open so they can enter another name, and accept once renamed.
+    warnings = []
+    monkeypatch.setattr(
+        sizestdeditor, "msgbox",
+        lambda header, msg, kind: warnings.append((header, msg, kind)),
+    )
+
+    dlg = sizestdeditor.SizeStandardEditor(
+        ifacemsg=ifacemsg, existing_names={"GS600LIZ", "GS500LIZ"}
+    )
+    qtbot.addWidget(dlg)
+    dlg.show()
+
+    dlg.name_edit.setText("  GS600LIZ  ")
+    dlg.sizes_edit.setPlainText("50 100 150")
+
+    accepted = []
+    dlg.accepted.connect(lambda: accepted.append(True))
+
+    dlg.accept()
+    assert accepted == []
+    assert len(warnings) == 1
+    assert warnings[0][1] == ifacemsg["stdexists"]
+    assert warnings[0][2] == 1
+    assert dlg.name_edit.selectedText() == "  GS600LIZ  "
+
+    # Choosing a new unique name now succeeds
+    dlg.name_edit.setText("GS600LIZ_Custom")
+    dlg.accept()
+    assert accepted == [True]
+    assert dlg.get_data()["name"] == "GS600LIZ_Custom"
+
+
+def test_add_size_standard_guards_against_duplicate_and_invalid_sizes(
+        main_window, tmp_path, monkeypatch):
+    xml_path = _isolated_sizestandards(tmp_path, monkeypatch)
+    dialogs = []
+    monkeypatch.setattr(
+        fq, "msgbox",
+        lambda header, msg, kind: dialogs.append((header, msg, kind)),
+    )
+
+    orig_xml = open(xml_path, "r", encoding="utf-8").read()
+    orig_std = dict(fq.size_standards["GS600LIZ"])
+
+    class DuplicateEditor:
+        def __init__(self, parent, msgs, existing_names=None):
+            pass
+
+        def exec(self):
+            return True
+
+        def get_data(self):
+            return {
+                "name": "GS600LIZ",
+                "channel": "DATA4",
+                "sizes": "10 20 30",
+            }
+
+    monkeypatch.setattr(fq, "SizeStandardEditor", DuplicateEditor)
+    main_window.add_size_standard()
+
+    assert len(dialogs) == 1
+    assert dialogs[0][1] == ifacemsg["stdexists"]
+    assert dialogs[0][2] == 1
+    assert fq.size_standards["GS600LIZ"] == orig_std
+    assert open(xml_path, "r", encoding="utf-8").read() == orig_xml
+
+    # Non-integer sizes must not corrupt the XML file either
+    dialogs.clear()
+
+    class BadSizesEditor:
+        def __init__(self, parent, msgs, existing_names=None):
+            pass
+
+        def exec(self):
+            return True
+
+        def get_data(self):
+            return {
+                "name": "BadStd",
+                "channel": "DATA105",
+                "sizes": "50 abc 100",
+            }
+
+    monkeypatch.setattr(fq, "SizeStandardEditor", BadSizesEditor)
+    main_window.add_size_standard()
+
+    assert "BadStd" not in fq.size_standards
+    assert open(xml_path, "r", encoding="utf-8").read() == orig_xml
+    assert dialogs == []

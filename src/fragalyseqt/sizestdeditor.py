@@ -106,10 +106,14 @@ def _parse_sizestd_xml(path):
 
 
 class SizeStandardEditor(QDialog):
-    def __init__(self, parent=None, ifacemsg=None, dyes=None):
+    def __init__(self, parent=None, ifacemsg=None, dyes=None,
+                 existing_names=None):
         super().__init__(parent)
         self.ifacemsg = ifacemsg or {}
         self.dyes = dyes or []
+        self.existing_names = {
+            n.strip() for n in (existing_names or ()) if n and n.strip()
+        }
         self.setWindowTitle(self.ifacemsg.get('addsizestd'))
         self.setMinimumWidth(400)
         self.setup_ui()
@@ -198,6 +202,22 @@ class SizeStandardEditor(QDialog):
         else:
             self.channel_combo.setEditText(channel)
         self.sizes_edit.setPlainText(sizes_str)
+
+    def accept(self):
+        name = self.name_edit.text().strip()
+        if name and name in self.existing_names:
+            msgbox(
+                self.ifacemsg.get('addsizestd', ''),
+                self.ifacemsg.get(
+                    'stdexists',
+                    'A size standard with this name already exists. '
+                    'Please enter a different name.'),
+                1,
+            )
+            self.name_edit.setFocus()
+            self.name_edit.selectAll()
+            return
+        super().accept()
 
     def get_data(self):
         text = self.channel_combo.currentText()

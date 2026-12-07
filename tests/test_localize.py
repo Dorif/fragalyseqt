@@ -80,6 +80,15 @@ def test_keys_used_by_the_profile_dialogs_exist(lang, monkeypatch):
         assert key in msg, f'{key} missing for LANG={lang!r}'
 
 
+@pytest.mark.parametrize('lang', NEUTRAL_LOCALES + TRANSLATED_LOCALES)
+def test_keys_used_by_the_size_standard_dialog_exist(lang, monkeypatch):
+    msg = _localize(monkeypatch, lang)
+    for key in ('addsizestd', 'stdname', 'stdchannel', 'stdsizes',
+                'stdimportxml', 'stdimporterr', 'stdadded', 'stdexists'):
+        assert key in msg, f'{key} missing for LANG={lang!r}'
+        assert msg[key].strip(), f'{key} is empty for LANG={lang!r}'
+
+
 @pytest.mark.parametrize('lang', UNSUPPORTED_LOCALES)
 def test_unsupported_locale_falls_back_to_english(lang, monkeypatch):
     # Regression: locales without a translation block used to leave `iface`

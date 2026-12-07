@@ -821,32 +821,53 @@ class Ui_MainWindow(object):
 
     def add_size_standard(self):
         # Add a new size standard to the library.
-        dlg = SizeStandardEditor(self, ifacemsg)
+        global size_standards
+        dlg = SizeStandardEditor(
+            self, ifacemsg, existing_names=size_standards.keys()
+        )
         if dlg.exec():
             data = dlg.get_data()
-            if not data['name'] or not data['sizes']:
+            name = data['name'].strip()
+            if not name or not data['sizes']:
+                return
+            if name in {k.strip() for k in size_standards}:
+                msgbox(
+                    ifacemsg.get('addsizestd', ''),
+                    ifacemsg.get(
+                        'stdexists',
+                        'A size standard with this name already exists. '
+                        'Please enter a different name.'),
+                    1,
+                )
+                return
+            try:
+                sizes = [int(x) for x in data['sizes'].split()]
+            except ValueError:
+                return
+            if not sizes:
                 return
             # Update XML
             tree = xmlparse(_SIZESTANDARDS)
             root = tree.getroot()
             ladder = SubElement(root, 'Ladder', {
-                'name': data['name'], 'channel': data['channel']
+                'name': name, 'channel': data['channel']
             })
             sizes_elem = SubElement(ladder, 'Sizes')
-            sizes_elem.text = data['sizes']
+            sizes_elem.text = ' '.join(str(x) for x in sizes)
             tree.write(_SIZESTANDARDS, encoding='UTF-8', xml_declaration=True)
             # Refresh global dictionary
-            global size_standards
-            size_standards[data['name']] = {
+            size_standards[name] = {
                 'channel': data['channel'],
-                'sizes': [int(x) for x in data['sizes'].split()]
+                'sizes': sizes,
             }
             # Update open tabs
             for s in self.file_states:
-                current = s.ladder_combo.currentText()
-                s.ladder_combo.setItems(list(size_standards.keys()))
+                if s.ILS is None:
+                    continue
+                current = s.ILS.currentText()
+                s.ILS.setItems(list(size_standards.keys()))
                 if current in size_standards:
-                    s.ladder_combo.setValue(current)
+                    s.ILS.setValue(current)
             msgbox("", ifacemsg.get('stdadded'), 0)
 
     def _load_file(self, fname, tab_name=None):

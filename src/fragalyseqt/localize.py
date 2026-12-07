@@ -183,6 +183,9 @@ def localizefq(iface):
         iface['stdchannel'] = "ILS Channel (ABIF key):"
         iface['stdsizes'] = "Sizes (space separated):"
         iface['stdadded'] = "Size standard added successfully"
+        iface['stdexists'] = (
+            "A size standard with this name already exists. "
+            "Please enter a different name.")
         iface['stdimportxml'] = "Import from file"
         iface['stdimporterr'] = "Could not parse size standard from file."
         iface['menu_analysis'] = "Analysis"
@@ -384,6 +387,9 @@ def localizefq(iface):
         iface['stdimportxml'] = "Импортировать из файла"
         iface['stdimporterr'] = "Не удалось разобрать размерный стандарт из файла."
         iface['stdadded'] = "Размерный стандарт успешно добавлен"
+        iface['stdexists'] = (
+            "Размерный стандарт с таким именем уже существует. "
+            "Пожалуйста, введите другое название.")
         iface['menu_analysis'] = "Анализ"
         iface['compare_profiles'] = "Сравнение профилей"
         iface['search_profile'] = "Найти в базе данных"
@@ -580,6 +586,9 @@ def localizefq(iface):
         iface['stdimportxml'] = "Імпортувати з файлу"
         iface['stdimporterr'] = "Не вдалося розібрати розмірний стандарт із файлу."
         iface['stdadded'] = "Розмірний стандарт успішно додано"
+        iface['stdexists'] = (
+            "Розмірний стандарт із таким ім'ям уже існує. "
+            "Будь ласка, введіть іншу назву.")
         iface['menu_analysis'] = "Аналіз"
         iface['compare_profiles'] = "Порівняння профілів"
         iface['search_profile'] = "Пошук у базі даних"
@@ -778,6 +787,9 @@ def localizefq(iface):
         iface['stdimportxml'] = "Import din fișier"
         iface['stdimporterr'] = "Nu s-a putut analiza standardul de mărime din fișier."
         iface['stdadded'] = "Standardul de mărime a fost adăugat cu succes"
+        iface['stdexists'] = (
+            "Există deja un standard de mărime cu acest nume. "
+            "Vă rugăm să introduceți un alt nume.")
         iface['menu_analysis'] = "Analiză"
         iface['compare_profiles'] = "Comparare Profiluri"
         iface['search_profile'] = "Căutare în baza de date"
@@ -975,6 +987,9 @@ def localizefq(iface):
         iface['stdimportxml'] = "Importer depuis un fichier"
         iface['stdimporterr'] = "Impossible d'analyser le standard de taille depuis le fichier."
         iface['stdadded'] = "Standard de taille ajouté avec succès"
+        iface['stdexists'] = (
+            "Un standard de taille portant ce nom existe déjà. "
+            "Veuillez saisir un autre nom.")
         iface['menu_analysis'] = "Analyse"
         iface['compare_profiles'] = "Comparer les profils"
         iface['search_profile'] = "Rechercher dans la base"
@@ -1165,6 +1180,9 @@ def localizefq(iface):
         iface['stdimportxml'] = "Импортиране от файл"
         iface['stdimporterr'] = "Неуспешно четене на размерен стандарт от файла."
         iface['stdadded'] = "Размерният стандарт е добавен успешно"
+        iface['stdexists'] = (
+            "Вече съществува размерен стандарт с това име. "
+            "Моля, въведете друго име.")
         iface['menu_analysis'] = "Анализ"
         iface['compare_profiles'] = "Сравнение на профили"
         iface['search_profile'] = "Търсене в базата данни"
@@ -1360,6 +1378,9 @@ def localizefq(iface):
         iface['stdimportxml'] = "Aus Datei importieren"
         iface['stdimporterr'] = "Größenstandard konnte nicht aus der Datei gelesen werden."
         iface['stdadded'] = "Größenstandard erfolgreich hinzugefügt"
+        iface['stdexists'] = (
+            "Ein Größenstandard mit diesem Namen existiert bereits. "
+            "Bitte geben Sie einen anderen Namen ein.")
         iface['menu_analysis'] = "Analyse"
         iface['compare_profiles'] = "Profile vergleichen"
         iface['search_profile'] = "In Datenbank suchen"
@@ -1517,6 +1538,7 @@ def localizefq(iface):
         iface['stdimportxml'] = "从文件导入 "
         iface['stdimporterr'] = "无法从文件中解析内标数据。 "
         iface['stdadded'] = "内标添加成功 "
+        iface['stdexists'] = "已存在同名的内标。请输入其他名称。"
         iface['menu_analysis'] = "分析 "
         iface['compare_profiles'] = "比较图谱 "
         iface['search_profile'] = "在数据库中搜索 "
