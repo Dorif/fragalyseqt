@@ -1,0 +1,197 @@
+# This file is part of FragalyseQt.
+#
+# FragalyseQt is free software: you can redistribute it and/or modify it under
+# the terms of the GNU Affero General Public License as published by the Free
+# Software Foundation, either version 3 of the License, or (at your option)
+# any later version.
+#
+# FragalyseQt is distributed in the hope that it will be useful, but WITHOUT
+# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+# FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License
+# for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with FragalyseQt. If not, see <https://www.gnu.org/licenses/>.
+
+# Tests for the peak allele/size labels toggle across combined and
+# split-channel modes, including per-mode memory and multi-tab sync.
+
+import os
+
+import pytest
+
+pytest.importorskip('pyqtgraph')
+
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+
+from fragalyseqt import fragalyseqt as fq  # noqa: E402
+from fragalyseqt.main import FragalyseApp  # noqa: E402
+
+_KIT_DIR = os.path.join(
+    os.path.dirname(__file__), '..', 'docs', 'TEST_FILES', 'NIST',
+    'Single_Source', 'Promega PowerPlex Fusion 6C',
+)
+_SAMPLE_HID = os.path.join(_KIT_DIR, 'PPF6C_2800M.hid')
+_SAMPLE_HID_2 = os.path.join(_KIT_DIR, 'PPF6C_NTD01.hid')
+_SAMPLE_HID_3 = os.path.join(_KIT_DIR, 'PPF6C_NTD02.hid')
+
+
+@pytest.fixture(scope='module')
+def qapp():
+    from pyqtgraph.Qt.QtWidgets import QApplication
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture
+def main_window(qapp):
+    window = FragalyseApp()
+    window.show()
+    yield window
+    window.close()
+
+
+def _peak_label_texts(plot_widget):
+    return [
+        item.toPlainText()
+        for item in plot_widget.plotItem.items
+        if isinstance(item, fq.TextItem)
+    ]
+
+
+def _seed_peaks(state):
+    # Deterministic sized peaks across channels 1, 2 and ILS (5):
+    # - ch 1 peak with allele
+    # - ch 1 peak without allele (falls back to size when toggle is ON)
+    # - ch 2 peak with allele (also used to verify channel hiding)
+    # - ch 5 ILS peak and OL peak (OL is always skipped)
+    state.should_sizecall = True
+    state.size_std = [100, 200, 300]
+    state.x_plot = list(range(len(state.ch[0])))
+    state.peakchannels = fq.array([1, 1, 2, 5, 5])
+    state.peakpositions = fq.array([100.0, 150.0, 200.0, 250.0, 260.0])
+    state.peaksizes = fq.array([120.5, 155.25, 210.0, 100.0, 105.5])
+    state.peakheights = fq.array([500.0, 400.0, 600.0, 300.0, 200.0])
+    state.peakalleles = ['D3S1358:14', '', 'FGA:21', 'ILS', 'OL']
+
+
+def test_allele_labels_toggle_defaults_and_per_mode_memory(main_window):
+    idx = main_window._load_file(_SAMPLE_HID)
+    s = main_window.file_states[idx]
+
+    # Defaults: combined mode -> split OFF, allele labels OFF
+    assert main_window._split_view is False
+    assert s.split_view_btn.isChecked() is False
+    assert s.allele_labels_btn.isChecked() is False
+
+    _seed_peaks(s)
+    main_window.replot(s)
+
+    # Combined mode, toggle OFF -> peak sizes only (OL skipped)
+    assert _peak_label_texts(s.plot_widget) == [
+        '120.50', '155.25', '210.00', '100.00'
+    ]
+
+    # Combined mode, toggle ON -> allele if present, else size; ILS labelled
+    s.allele_labels_btn.setChecked(True)
+    assert _peak_label_texts(s.plot_widget) == [
+        'D3S1358:14', '155.25', 'FGA:21', 'ILS 100'
+    ]
+
+    # Hiding channel 2 removes its peak label in combined mode
+    s.hidech[1].setChecked(True)
+    assert _peak_label_texts(s.plot_widget) == [
+        'D3S1358:14', '155.25', 'ILS 100'
+    ]
+    s.hidech[1].setChecked(False)
+
+    # Switching to split mode -> default for split mode is ON (alleles)
+    s.split_view_btn.setChecked(True)
+    assert main_window._split_view is True
+    assert s.allele_labels_btn.isChecked() is True
+    # Channel 1 is active by default (split_channel_idx == 0)
+    assert _peak_label_texts(s.split_plot) == ['D3S1358:14', '155.25']
+
+    # ILS channel (index 4 -> channel 5) in split mode, toggle ON
+    s.split_channel_idx = 4
+    main_window.replot(s)
+    assert _peak_label_texts(s.split_plot) == ['ILS 100']
+
+    # Turning allele labels OFF in split mode -> peak sizes instead of alleles
+    s.allele_labels_btn.setChecked(False)
+    assert _peak_label_texts(s.split_plot) == ['100.00']
+    s.split_channel_idx = 0
+    main_window.replot(s)
+    assert _peak_label_texts(s.split_plot) == ['120.50', '155.25']
+
+    # Switching back to combined mode restores combined mode's ON state
+    s.split_view_btn.setChecked(False)
+    assert s.allele_labels_btn.isChecked() is True
+    assert _peak_label_texts(s.plot_widget) == [
+        'D3S1358:14', '155.25', 'FGA:21', 'ILS 100'
+    ]
+
+    # Switching back to split mode restores split mode's OFF state
+    s.split_view_btn.setChecked(True)
+    assert s.allele_labels_btn.isChecked() is False
+    assert _peak_label_texts(s.split_plot) == ['120.50', '155.25']
+
+
+def test_allele_labels_toggle_syncs_across_tabs_and_new_tabs(main_window):
+    idx1 = main_window._load_file(_SAMPLE_HID)
+    idx2 = main_window._load_file(_SAMPLE_HID_2)
+    tab1 = main_window.file_states[idx1]
+    tab2 = main_window.file_states[idx2]
+
+    # Default in combined mode is OFF on both tabs
+    assert tab1.allele_labels_btn.isChecked() is False
+    assert tab2.allele_labels_btn.isChecked() is False
+
+    # Toggling split view switches allele labels to split default (ON)
+    tab1.split_view_btn.setChecked(True)
+    assert tab1.allele_labels_btn.isChecked() is True
+    assert tab2.allele_labels_btn.isChecked() is True
+
+    # Turning allele labels OFF in split mode syncs to tab2 and new tab3
+    tab1.allele_labels_btn.setChecked(False)
+    assert tab2.allele_labels_btn.isChecked() is False
+
+    idx3 = main_window._load_file(_SAMPLE_HID_3)
+    tab3 = main_window.file_states[idx3]
+    assert tab3.split_view_btn.isChecked() is True
+    assert tab3.allele_labels_btn.isChecked() is False
+
+    # Switching back to combined restores combined mode's state (OFF)
+    tab3.split_view_btn.setChecked(False)
+    assert tab1.allele_labels_btn.isChecked() is False
+    assert tab2.allele_labels_btn.isChecked() is False
+    assert tab3.allele_labels_btn.isChecked() is False
+
+    # Switching back to split remembers split mode's state (OFF) on all tabs
+    tab2.split_view_btn.setChecked(True)
+    assert tab1.allele_labels_btn.isChecked() is False
+    assert tab2.allele_labels_btn.isChecked() is False
+    assert tab3.allele_labels_btn.isChecked() is False
+
+
+def test_allele_labels_unsized_and_readonly_modes(main_window):
+    idx = main_window._load_file(_SAMPLE_HID)
+    s = main_window.file_states[idx]
+
+    # Unsized file (before SizeCall): no size labels in either toggle state
+    assert s.should_sizecall is False
+    assert len(s.peaksizes) == 0
+    assert _peak_label_texts(s.plot_widget) == []
+    s.allele_labels_btn.setChecked(True)
+    assert _peak_label_texts(s.plot_widget) == []
+
+    # Readonly combined tab respects the toggle too
+    _seed_peaks(s)
+    s.readonly = True
+    s.allele_labels_btn.setChecked(False)
+    assert _peak_label_texts(s.plot_widget) == [
+        '120.50', '155.25', '210.00', '100.00'
+    ]
+    s.allele_labels_btn.setChecked(True)
+    assert _peak_label_texts(s.plot_widget) == [
+        'D3S1358:14', '155.25', 'FGA:21', 'ILS 100'
+    ]

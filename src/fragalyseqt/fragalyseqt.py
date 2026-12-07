@@ -290,6 +290,7 @@ class FileState:
         self.split_plot = None
         self.split_channel_idx = 0
         self.split_view_btn = None
+        self.allele_labels_btn = None
         self.split_scrollbar = None
 
 
@@ -317,6 +318,8 @@ class Ui_MainWindow(object):
         self._db = None
         self._refdb = None
         self._split_view = False
+        self._show_alleles_combined = False
+        self._show_alleles_split = True
         # Eagerly create both databases so their files exist from the
         # first launch even if the user hasn't opened the relevant dialogs.
         makedirs(_USER_DATA, exist_ok=True)
@@ -668,10 +671,25 @@ class Ui_MainWindow(object):
         split_view_btn.toggled.connect(_on_split_toggle)
         controls_layout.addWidget(split_view_btn, 15, 1)
 
+        allele_labels_label = QLabel(
+            ifacemsg.get('allelelabels', 'Show alleles'))
+        allele_labels_label.setStyleSheet('font-size: 10pt;')
+        controls_layout.addWidget(allele_labels_label, 16, 0)
+
+        allele_labels_btn = _ToggleSwitch()
+        allele_labels_btn.setChecked(self._show_alleles)
+
+        def _on_allele_labels_toggle(
+                checked, _self=self, _btn=allele_labels_btn):
+            _self._set_allele_labels(checked, source_btn=_btn)
+
+        allele_labels_btn.toggled.connect(_on_allele_labels_toggle)
+        controls_layout.addWidget(allele_labels_btn, 16, 1)
+
         batch_btn = QPushButton(ifacemsg['processbatch'])
         batch_btn.setStyleSheet(''' font-size: 10pt; ''')
         batch_btn.clicked.connect(self.process_whole_batch)
-        controls_layout.addWidget(batch_btn, 16, 0, 1, 2)
+        controls_layout.addWidget(batch_btn, 17, 0, 1, 2)
 
         state.batch_btn = batch_btn
 
@@ -718,6 +736,7 @@ class Ui_MainWindow(object):
         state.split_plot = split_plot
         state.split_scrollbar = split_scrollbar
         state.split_view_btn = split_view_btn
+        state.allele_labels_btn = allele_labels_btn
 
         return tab_widget
 
@@ -1512,16 +1531,84 @@ class Ui_MainWindow(object):
 # allelic ladders), oversaturated or you have noisy data - you MUST use
 # baseline correction and denoising prior peak area calculation.
 
+    @property
+    def _show_alleles(self):
+        return (self._show_alleles_split if self._split_view
+                else self._show_alleles_combined)
+
+    def _set_allele_labels(self, enabled, source_btn=None):
+        if self._split_view:
+            self._show_alleles_split = enabled
+        else:
+            self._show_alleles_combined = enabled
+        for s in self.file_states:
+            if (s.allele_labels_btn is not None
+                    and s.allele_labels_btn is not source_btn):
+                s.allele_labels_btn.blockSignals(True)
+                s.allele_labels_btn.setChecked(enabled)
+                s.allele_labels_btn.blockSignals(False)
+            self.replot(s)
+
     def _set_split_view(self, enabled, source_btn=None):
         self._split_view = enabled
+        show_alleles = self._show_alleles
         for s in self.file_states:
             if s.plot_stack is not None:
                 s.plot_stack.setCurrentIndex(1 if enabled else 0)
-            if s.split_view_btn is not source_btn:
+            if (s.split_view_btn is not None
+                    and s.split_view_btn is not source_btn):
                 s.split_view_btn.blockSignals(True)
                 s.split_view_btn.setChecked(enabled)
                 s.split_view_btn.blockSignals(False)
+            if s.allele_labels_btn is not None:
+                s.allele_labels_btn.blockSignals(True)
+                s.allele_labels_btn.setChecked(show_alleles)
+                s.allele_labels_btn.blockSignals(False)
             self.replot(s)
+
+    def _add_peak_labels(self, pw, s, sized, channels):
+        # Angled 45° upward-right labels anchored at each visible peak tip.
+        # OFF -> peak size; ON -> allele if available, otherwise peak size.
+        if not channels or len(s.peakchannels) == 0:
+            return
+        from pyqtgraph.Qt.QtGui import QFont as _QFont
+        _label_font = _QFont()
+        _label_font.setPointSize(8)
+        show_alleles = self._show_alleles
+        n_sizes = len(s.peaksizes)
+        n_alleles = len(s.peakalleles)
+        for j in range(len(s.peakchannels)):
+            if int(s.peakchannels[j]) not in channels:
+                continue
+            allele = s.peakalleles[j] if j < n_alleles else ''
+            if allele == 'OL':
+                continue
+            has_sz = sized and j < n_sizes
+            sz = float(s.peaksizes[j]) if has_sz else 0.0
+            valid_sz = has_sz and not npisnan(sz) and sz > 0
+            if show_alleles:
+                if allele == 'ILS':
+                    label = f'ILS {sz:.0f}' if valid_sz else 'ILS'
+                elif allele:
+                    label = allele
+                elif valid_sz:
+                    label = f'{sz:.2f}'
+                else:
+                    continue
+            else:
+                if valid_sz:
+                    label = f'{sz:.2f}'
+                else:
+                    continue
+            if not label:
+                continue
+            x_pos = sz if valid_sz else float(s.peakpositions[j])
+            y_pos = float(s.peakheights[j])
+            ti = TextItem(text=label, color=(30, 30, 30), anchor=(0, 1))
+            ti.setAngle(45)
+            ti.setFont(_label_font)
+            ti.setPos(x_pos, y_pos)
+            pw.addItem(ti)
 
     def replot(self, state=None):
         s = state if state is not None else self._state
@@ -1560,41 +1647,7 @@ class Ui_MainWindow(object):
                 pw.plotItem.setLimits(xMin=0, xMax=max_x,
                                       yMin=0, yMax=y_top)
                 pw.setYRange(0, y_top, padding=0)
-                # Peak labels — only in split view.
-                # Angled 45° upward-right, anchored at the peak tip.
-                from pyqtgraph.Qt.QtGui import QFont as _QFont
-                _label_font = _QFont()
-                _label_font.setPointSize(8)
-                ch_1 = i + 1
-                for j in range(len(s.peakchannels)):
-                    if int(s.peakchannels[j]) != ch_1:
-                        continue
-                    allele = s.peakalleles[j] if s.peakalleles else ''
-                    if allele == 'OL':
-                        continue
-                    elif allele == 'ILS':
-                        sz = (float(s.peaksizes[j])
-                              if sized and j < len(s.peaksizes) else 0.0)
-                        label = f'ILS {sz:.0f}' if sz > 0 else 'ILS'
-                    elif allele:
-                        label = allele
-                    elif sized and j < len(s.peaksizes):
-                        sz = float(s.peaksizes[j])
-                        label = f'{sz:.2f}' if sz > 0 else ''
-                    else:
-                        continue
-                    if not label:
-                        continue
-                    x_pos = (float(s.peaksizes[j]) if sized
-                             and j < len(s.peaksizes)
-                             else float(s.peakpositions[j]))
-                    y_pos = float(s.peakheights[j])
-                    ti = TextItem(text=label, color=(30, 30, 30),
-                                  anchor=(0, 1))
-                    ti.setAngle(45)
-                    ti.setFont(_label_font)
-                    ti.setPos(x_pos, y_pos)
-                    pw.addItem(ti)
+                self._add_peak_labels(pw, s, sized, {i + 1})
             return
         if s.readonly:
             s.plot_widget.clear()
@@ -1611,16 +1664,21 @@ class Ui_MainWindow(object):
                 return
             s.plot_widget.setLabel('bottom', x_label, color='k')
             max_y = 0
+            visible_chs = set()
             for i in s.dyerange:
                 if s.show_channels[i] and i < len(s.ch) and len(s.ch[i]):
                     ch_max = s.ch[i].max()
                     if ch_max > max_y:
                         max_y = ch_max
                     s.plot_widget.plot(s.x_plot, s.ch[i], pen=_PEN_COLORS[i])
+                    visible_chs.add(i + 1)
             if max_y == 0:
                 max_y = 64000
+            y_top = float(max_y) * 1.10
             s.plot_widget.plotItem.setLimits(xMin=0, xMax=s.x_plot[-1], yMin=0,
-                                             yMax=max_y)
+                                             yMax=y_top)
+            ro_sized = s.should_sizecall or len(s.peaksizes) > 0
+            self._add_peak_labels(s.plot_widget, s, ro_sized, visible_chs)
             return
         s.plot_widget.clear()
         s.plot_widget.plotItem.setLimits(xMin=None, xMax=None, yMin=None,
@@ -1630,7 +1688,8 @@ class Ui_MainWindow(object):
         s.plot_widget.setTitle(set_graph_name(s.abif_raw), color="k",
                                size="10pt")
         max_x = len(s.x_plot)
-        if s.should_sizecall or len(s.peaksizes) > 0:
+        sized = s.should_sizecall or len(s.peaksizes) > 0
+        if sized:
             # In the most normal case if you have good overall CE data quality,
             # the last member of x_plot array should have the biggest size.
             x_max = s.x_plot[len(s.x_plot)-1]
@@ -1647,9 +1706,10 @@ class Ui_MainWindow(object):
         else:
             s.plot_widget.setLabel('bottom', 'Size, data points', color='k')
         max_y = 0
+        visible_chs = set()
         for i in s.dyerange:
             if s.show_channels[i]:
-                if s.should_sizecall or len(s.peaksizes) > 0:
+                if sized:
                     valid = array(s.x_plot) >= 0
                     ch_max = float(s.ch[i][valid].max()) if valid.any() else 0
                 else:
@@ -1657,10 +1717,13 @@ class Ui_MainWindow(object):
                 if ch_max > max_y:
                     max_y = ch_max
                 s.plot_widget.plot(s.x_plot, s.ch[i], pen=_PEN_COLORS[i])
+                visible_chs.add(i + 1)
         if max_y == 0:
             max_y = 64000
+        y_top = float(max_y) * 1.10
         s.plot_widget.plotItem.setLimits(xMin=0, xMax=max_x, yMin=0,
-                                         yMax=max_y)
+                                         yMax=y_top)
+        self._add_peak_labels(s.plot_widget, s, sized, visible_chs)
 
     def _build_csv_data(self, s):
         # Return (header, rows) for a FileState, ready to write as CSV.

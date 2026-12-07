@@ -76,7 +76,8 @@ def test_keys_used_by_the_profile_dialogs_exist(lang, monkeypatch):
                 'search_profile_dlg', 'search_profile_query',
                 'search_profile_nothing_to_search',
                 'search_profile_col_name', 'search_profile_col_role',
-                'search_profile_col_match', 'search_profile_col_status'):
+                'search_profile_col_match', 'search_profile_col_status',
+                'splitview', 'allelelabels'):
         assert key in msg, f'{key} missing for LANG={lang!r}'
 
 
