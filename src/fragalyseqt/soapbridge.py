@@ -13,6 +13,7 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with FragalyseQt. If not, see <https://www.gnu.org/licenses/>.
 
+from __future__ import annotations
 from threading import RLock, Event
 from base64 import b64decode
 from csv import writer as csv_writer
@@ -22,6 +23,7 @@ from tempfile import NamedTemporaryFile
 from os import unlink
 from os.path import splitext
 from re import sub as _re_sub
+from typing import Optional
 from pyqtgraph.Qt.QtCore import QObject, Signal
 from .setvar import set_graph_name
 
@@ -618,7 +620,7 @@ class SOAPBridge(QObject):
             f'Unknown database {database!r}; '
             'must be "casework" or "refprofiles".')
 
-    def _resolve_db_optional(self, database: str | None = None):
+    def _resolve_db_optional(self, database: Optional[str] = None):
         if not database or not str(database).strip():
             return self._w._get_refdb()
         return self._resolve_db(database)

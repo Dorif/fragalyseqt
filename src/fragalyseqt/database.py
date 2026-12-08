@@ -44,7 +44,9 @@ def compute_hashes(path: str) -> dict:
             size += len(chunk)
             for d in h.values():
                 d.update(chunk)
-    return {k: v.hexdigest() for k, v in h.items()} | {'size': size}
+    res = {k: v.hexdigest() for k, v in h.items()}
+    res['size'] = size
+    return res
 
 
 # ---------------------------------------------------------------------------
