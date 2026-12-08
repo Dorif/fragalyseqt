@@ -451,7 +451,10 @@ class _ReferenceProfileMixin:
     def get_reference_profile(self, profile_id: int) -> dict:
         cur = self._conn.execute(
             'SELECT * FROM reference_profile WHERE id=?', (profile_id,))
-        return dict(cur.fetchone())
+        row = cur.fetchone()
+        if row is None:
+            raise KeyError(f'Reference profile not found: {profile_id}')
+        return dict(row)
 
     def get_reference_alleles(self, profile_id: int) -> list:
         cur = self._conn.execute(

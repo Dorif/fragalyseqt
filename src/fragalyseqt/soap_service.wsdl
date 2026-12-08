@@ -35,20 +35,40 @@
           <xsd:element name="fwhm"        type="xsd:double"/>
           <xsd:element name="area"        type="xsd:double"/>
           <xsd:element name="allele"      type="xsd:string"/>
+          <xsd:element name="saturated"   type="xsd:boolean" minOccurs="0"/>
         </xsd:sequence>
       </xsd:complexType>
 
       <xsd:complexType name="AnalysisParams">
         <xsd:sequence>
-          <xsd:element name="min_height"           type="xsd:int"/>
-          <xsd:element name="min_width"            type="xsd:int"/>
-          <xsd:element name="min_prominence"       type="xsd:int"/>
-          <xsd:element name="halfwindow_width"         type="xsd:int"/>
-          <xsd:element name="peak_window"          type="xsd:int"/>
-          <xsd:element name="baseline_correction"  type="xsd:boolean"/>
-          <xsd:element name="size_standard"        type="xsd:string"/>
-          <xsd:element name="sizing_method"        type="xsd:string"/>
-          <xsd:element name="panel"                type="xsd:string"/>
+          <xsd:element name="min_height"           type="xsd:int"     minOccurs="0"/>
+          <xsd:element name="min_width"            type="xsd:int"     minOccurs="0"/>
+          <xsd:element name="min_prominence"       type="xsd:int"     minOccurs="0"/>
+          <xsd:element name="halfwindow_width"     type="xsd:int"     minOccurs="0"/>
+          <xsd:element name="peak_window"          type="xsd:int"     minOccurs="0"/>
+          <xsd:element name="baseline_correction"  type="xsd:boolean" minOccurs="0"/>
+          <xsd:element name="size_standard"        type="xsd:string"  minOccurs="0"/>
+          <xsd:element name="sizing_method"        type="xsd:string"  minOccurs="0"/>
+          <xsd:element name="panel"                type="xsd:string"  minOccurs="0"/>
+          <xsd:element name="allele_min_height"    type="xsd:int"     minOccurs="0"/>
+          <xsd:element name="homo_min_height"      type="xsd:int"     minOccurs="0"/>
+          <xsd:element name="size_call"            type="xsd:boolean" minOccurs="0"/>
+        </xsd:sequence>
+      </xsd:complexType>
+
+      <xsd:complexType name="DDEMSpecimen">
+        <xsd:sequence>
+          <xsd:element name="session_id"  type="xsd:int"     minOccurs="0"/>
+          <xsd:element name="profile_id"  type="xsd:int"     minOccurs="0"/>
+          <xsd:element name="database"    type="xsd:string"  minOccurs="0"/>
+          <xsd:element name="specimen_id" type="xsd:string"  minOccurs="0"/>
+          <xsd:element name="category"    type="xsd:string"  minOccurs="0"/>
+          <xsd:element name="comment"     type="xsd:string"  minOccurs="0"/>
+          <xsd:element name="case_id"     type="xsd:string"  minOccurs="0"/>
+          <xsd:element name="source_id"   type="xsd:string"  minOccurs="0"/>
+          <xsd:element name="partial"     type="xsd:boolean" minOccurs="0"/>
+          <xsd:element name="reading_by"  type="xsd:string"  minOccurs="0"/>
+          <xsd:element name="reading_dt"  type="xsd:string"  minOccurs="0"/>
         </xsd:sequence>
       </xsd:complexType>
 
@@ -64,10 +84,11 @@
       <!-- Reference profile types -->
       <xsd:complexType name="RefProfileInfo">
         <xsd:sequence>
-          <xsd:element name="id"     type="xsd:int"/>
-          <xsd:element name="name"   type="xsd:string"/>
-          <xsd:element name="role"   type="xsd:string"/>
-          <xsd:element name="n_loci" type="xsd:int"/>
+          <xsd:element name="id"       type="xsd:int"/>
+          <xsd:element name="name"     type="xsd:string"/>
+          <xsd:element name="role"     type="xsd:string"/>
+          <xsd:element name="n_loci"   type="xsd:int"/>
+          <xsd:element name="database" type="xsd:string" minOccurs="0"/>
         </xsd:sequence>
       </xsd:complexType>
 
@@ -99,6 +120,7 @@
           <xsd:element name="matched"    type="xsd:int"/>
           <xsd:element name="common"     type="xsd:int"/>
           <xsd:element name="status"     type="xsd:string"/>
+          <xsd:element name="database"   type="xsd:string" minOccurs="0"/>
         </xsd:sequence>
       </xsd:complexType>
 
@@ -144,6 +166,18 @@
       <xsd:element name="ExportCSV">
         <xsd:complexType><xsd:sequence>
           <xsd:element name="session_id" type="xsd:int"/>
+        </xsd:sequence></xsd:complexType>
+      </xsd:element>
+      <xsd:element name="ExportDDEM">
+        <xsd:complexType><xsd:sequence>
+          <xsd:element name="dest_lab"    type="xsd:string"/>
+          <xsd:element name="source_lab"  type="xsd:string"/>
+          <xsd:element name="submit_user" type="xsd:string"/>
+          <xsd:element name="submit_dt"   type="xsd:string" minOccurs="0"/>
+          <xsd:element name="batch_id"    type="xsd:string" minOccurs="0"/>
+          <xsd:element name="kit"         type="xsd:string" minOccurs="0"/>
+          <xsd:element name="specimen"    type="tns:DDEMSpecimen"
+                       minOccurs="1" maxOccurs="unbounded"/>
         </xsd:sequence></xsd:complexType>
       </xsd:element>
       <xsd:element name="GetRawSignal">
@@ -217,7 +251,11 @@
       </xsd:element>
 
       <xsd:element name="ListFreqTables"/>
-      <xsd:element name="ListRefProfiles"/>
+      <xsd:element name="ListRefProfiles">
+        <xsd:complexType><xsd:sequence>
+          <xsd:element name="database" type="xsd:string" minOccurs="0"/>
+        </xsd:sequence></xsd:complexType>
+      </xsd:element>
 
       <!-- database: required; must be "casework" or "refprofiles" -->
       <xsd:element name="ImportRefProfile">
@@ -234,6 +272,7 @@
         <xsd:complexType><xsd:sequence>
           <xsd:element name="session_id"   type="xsd:int"    minOccurs="0"/>
           <xsd:element name="profile_id_q" type="xsd:int"    minOccurs="0"/>
+          <xsd:element name="database_q"   type="xsd:string" minOccurs="0"/>
           <xsd:element name="name"         type="xsd:string"/>
           <xsd:element name="database"     type="xsd:string"/>
           <xsd:element name="role"         type="xsd:string" minOccurs="0"/>
@@ -243,20 +282,24 @@
 
       <xsd:element name="SearchProfiles">
         <xsd:complexType><xsd:sequence>
-          <xsd:element name="session_id"   type="xsd:int" minOccurs="0"/>
-          <xsd:element name="profile_id_q" type="xsd:int" minOccurs="0"/>
+          <xsd:element name="session_id"   type="xsd:int"    minOccurs="0"/>
+          <xsd:element name="profile_id_q" type="xsd:int"    minOccurs="0"/>
+          <xsd:element name="database_q"   type="xsd:string" minOccurs="0"/>
+          <xsd:element name="database"     type="xsd:string" minOccurs="0"/>
         </xsd:sequence></xsd:complexType>
       </xsd:element>
 
       <xsd:element name="GetRefProfile">
         <xsd:complexType><xsd:sequence>
           <xsd:element name="profile_id" type="xsd:int"/>
+          <xsd:element name="database"   type="xsd:string" minOccurs="0"/>
         </xsd:sequence></xsd:complexType>
       </xsd:element>
 
       <xsd:element name="UpdateRefProfile">
         <xsd:complexType><xsd:sequence>
           <xsd:element name="profile_id" type="xsd:int"/>
+          <xsd:element name="database"   type="xsd:string" minOccurs="0"/>
           <xsd:element name="name"       type="xsd:string" minOccurs="0"/>
           <xsd:element name="role"       type="xsd:string" minOccurs="0"/>
           <xsd:element name="notes"      type="xsd:string" minOccurs="0"/>
@@ -266,6 +309,7 @@
       <xsd:element name="DeleteRefProfile">
         <xsd:complexType><xsd:sequence>
           <xsd:element name="profile_id" type="xsd:int"/>
+          <xsd:element name="database"   type="xsd:string" minOccurs="0"/>
         </xsd:sequence></xsd:complexType>
       </xsd:element>
 
@@ -275,8 +319,10 @@
         <xsd:complexType><xsd:sequence>
           <xsd:element name="session_id_q"   type="xsd:int"    minOccurs="0"/>
           <xsd:element name="profile_id_q"   type="xsd:int"    minOccurs="0"/>
+          <xsd:element name="database_q"     type="xsd:string" minOccurs="0"/>
           <xsd:element name="session_id_r"   type="xsd:int"    minOccurs="0"/>
           <xsd:element name="profile_id_r"   type="xsd:int"    minOccurs="0"/>
+          <xsd:element name="database_r"     type="xsd:string" minOccurs="0"/>
           <xsd:element name="table_name"     type="xsd:string"/>
           <xsd:element name="theta"          type="xsd:double" minOccurs="0"/>
         </xsd:sequence></xsd:complexType>
@@ -286,8 +332,10 @@
         <xsd:complexType><xsd:sequence>
           <xsd:element name="session_id_q"   type="xsd:int"    minOccurs="0"/>
           <xsd:element name="profile_id_q"   type="xsd:int"    minOccurs="0"/>
+          <xsd:element name="database_q"     type="xsd:string" minOccurs="0"/>
           <xsd:element name="session_id_r"   type="xsd:int"    minOccurs="0"/>
           <xsd:element name="profile_id_r"   type="xsd:int"    minOccurs="0"/>
+          <xsd:element name="database_r"     type="xsd:string" minOccurs="0"/>
           <xsd:element name="table_name"     type="xsd:string"/>
           <xsd:element name="relationship"   type="xsd:string"/>
           <xsd:element name="theta"          type="xsd:double" minOccurs="0"/>
@@ -310,8 +358,10 @@
         <xsd:complexType><xsd:sequence>
           <xsd:element name="session_id_q"   type="xsd:int"    minOccurs="0"/>
           <xsd:element name="profile_id_q"   type="xsd:int"    minOccurs="0"/>
+          <xsd:element name="database_q"     type="xsd:string" minOccurs="0"/>
           <xsd:element name="session_id_r"   type="xsd:int"    minOccurs="0"/>
           <xsd:element name="profile_id_r"   type="xsd:int"    minOccurs="0"/>
+          <xsd:element name="database_r"     type="xsd:string" minOccurs="0"/>
           <xsd:element name="table_name"     type="xsd:string"/>
           <xsd:element name="theta"          type="xsd:double" minOccurs="0"/>
         </xsd:sequence></xsd:complexType>
@@ -321,8 +371,10 @@
         <xsd:complexType><xsd:sequence>
           <xsd:element name="session_id_q"   type="xsd:int"    minOccurs="0"/>
           <xsd:element name="profile_id_q"   type="xsd:int"    minOccurs="0"/>
+          <xsd:element name="database_q"     type="xsd:string" minOccurs="0"/>
           <xsd:element name="session_id_r"   type="xsd:int"    minOccurs="0"/>
           <xsd:element name="profile_id_r"   type="xsd:int"    minOccurs="0"/>
+          <xsd:element name="database_r"     type="xsd:string" minOccurs="0"/>
           <xsd:element name="table_name"     type="xsd:string"/>
           <xsd:element name="relationship"   type="xsd:string"/>
           <xsd:element name="theta"          type="xsd:double" minOccurs="0"/>
@@ -350,6 +402,11 @@
       <xsd:element name="ExportCSVResponse">
         <xsd:complexType><xsd:sequence>
           <xsd:element name="csv_content" type="xsd:string"/>
+        </xsd:sequence></xsd:complexType>
+      </xsd:element>
+      <xsd:element name="ExportDDEMResponse">
+        <xsd:complexType><xsd:sequence>
+          <xsd:element name="xml_content" type="xsd:string"/>
         </xsd:sequence></xsd:complexType>
       </xsd:element>
       <xsd:element name="GetRawSignalResponse">
@@ -519,6 +576,12 @@
   </message>
   <message name="ExportCSVOut">
     <part name="parameters" element="tns:ExportCSVResponse"/>
+  </message>
+  <message name="ExportDDEMIn">
+    <part name="parameters" element="tns:ExportDDEM"/>
+  </message>
+  <message name="ExportDDEMOut">
+    <part name="parameters" element="tns:ExportDDEMResponse"/>
   </message>
   <message name="GetRawSignalIn">
     <part name="parameters" element="tns:GetRawSignal"/>
@@ -695,6 +758,10 @@
       <input  message="tns:ExportCSVIn"/>
       <output message="tns:ExportCSVOut"/>
     </operation>
+    <operation name="ExportDDEM">
+      <input  message="tns:ExportDDEMIn"/>
+      <output message="tns:ExportDDEMOut"/>
+    </operation>
     <operation name="GetRawSignal">
       <input  message="tns:GetRawSignalIn"/>
       <output message="tns:GetRawSignalOut"/>
@@ -822,6 +889,11 @@
     </operation>
     <operation name="ExportCSV">
       <soap:operation soapAction="http://fragalyseqt.dorif.dev/soap/v1/ExportCSV"/>
+      <input><soap:body use="literal"/></input>
+      <output><soap:body use="literal"/></output>
+    </operation>
+    <operation name="ExportDDEM">
+      <soap:operation soapAction="http://fragalyseqt.dorif.dev/soap/v1/ExportDDEM"/>
       <input><soap:body use="literal"/></input>
       <output><soap:body use="literal"/></output>
     </operation>

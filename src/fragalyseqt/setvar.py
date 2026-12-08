@@ -31,11 +31,13 @@ def set_graph_name(fdata):
     size_std = "Unknown size standard, "
     equipment = "Unknown equipment"
     graph_name = ""
+    if not fdata:
+        return (graph_name + size_std + equipment)
     k_arr = fdata.keys()
     if "StdF1" in k_arr and fdata["StdF1"] != b'':
         size_std = _decode_bytes(fdata["StdF1"]) + " size standard, "
-    if ("DySN1" not in k_arr and "MODF1" not in k_arr and
-        fdata["MODL1"] != b'310 '):
+    if ("DySN1" not in k_arr and "MODF1" not in k_arr
+            and fdata.get("MODL1") != b'310 '):
         # RapidHIT ID v1.X *.FSA files lack DySN1 and MODF1 keys,
         # because there are only one dye set and only one run module.
         equipment = "RapidHIT ID v1.X"

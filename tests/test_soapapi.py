@@ -1,0 +1,781 @@
+# This file is part of FragalyseQt.
+#
+# FragalyseQt is free software: you can redistribute it and/or modify it under
+# the terms of the GNU Affero General Public License as published by the Free
+# Software Foundation, either version 3 of the License, or (at your option)
+# any later version.
+#
+# FragalyseQt is distributed in the hope that it will be useful, but WITHOUT
+# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+# FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License
+# for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with FragalyseQt. If not, see <https://www.gnu.org/licenses/>.
+
+# End-to-end tests for the SOAP API (soapbridge, soapserver, WSDL):
+#   * WSDL <-> server operation & type consistency
+#   * ExportDDEM (single/multi-specimen, session & DB profile sources)
+#   * GetAnalysisParams & SetAnalysisParams (including allele_min_height,
+#     homo_min_height, size_call and strict validation)
+#   * Regression tests for fixed SOAP bugs (ImportRefProfile database arg,
+#     GetRefProfile / CompareIdentity / CompareKinship WSDL wrappers,
+#     readonly tabs in GetSessionList & TriggerReanalysis, negative session_id,
+#     multi-DB profile operations, PeakRecord.saturated)
+
+import os
+import threading
+import urllib.error
+import urllib.request
+from http.server import HTTPServer
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+pytest.importorskip('pyqtgraph')
+
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+
+from fragalyseqt import soapserver as ss  # noqa: E402
+from fragalyseqt.codisexport import build_ddem_xml  # noqa: E402
+from fragalyseqt.database import RefProfileBackend, SQLiteBackend  # noqa: E402
+from fragalyseqt.forensicstats import AlleleCall  # noqa: E402
+from fragalyseqt.main import FragalyseApp  # noqa: E402
+from fragalyseqt.refprofile import (  # noqa: E402
+    ReferenceProfile,
+    profiles_from_codis_xml,
+    store_profile,
+)
+from fragalyseqt.safexml import fromstring as xml_fromstring  # noqa: E402
+from fragalyseqt.soapbridge import SOAPBridge  # noqa: E402
+
+NS_SOAP = ss.NS_SOAP
+NS_FQ = ss.NS_FQ
+_S = f'{{{NS_SOAP}}}'
+_F = f'{{{NS_FQ}}}'
+_DDEM_NS = 'urn:NDNADImportFile-schema'
+_D = f'{{{_DDEM_NS}}}'
+_WSDL_PATH = (
+    Path(__file__).resolve().parent.parent
+    / 'src' / 'fragalyseqt' / 'soap_service.wsdl'
+)
+
+_SAMPLE_HID = os.path.join(
+    os.path.dirname(__file__), '..', 'docs', 'TEST_FILES', 'NIST',
+    'Single_Source', 'Promega PowerPlex Fusion 6C', 'PPF6C_2800M.hid',
+)
+
+
+@pytest.fixture(scope='module')
+def qapp():
+    from pyqtgraph.Qt.QtWidgets import QApplication
+    return QApplication.instance() or QApplication([])
+
+
+def _envelope(body_xml: str) -> bytes:
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        f'<soap:Envelope xmlns:soap="{NS_SOAP}" xmlns:fq="{NS_FQ}">'
+        f'<soap:Body>{body_xml}</soap:Body>'
+        '</soap:Envelope>'
+    ).encode('utf-8')
+
+
+class _LiveSOAP:
+    """Runs _SOAPHandler against a real SOAPBridge + FragalyseApp."""
+
+    def __init__(self, qapp, window):
+        self._qapp = qapp
+        self.window = window
+        self.bridge = SOAPBridge(window, timeout=15)
+        self._prev = (
+            ss._SOAPHandler.bridge,
+            ss._SOAPHandler.token,
+            ss._SOAPHandler.wsdl,
+        )
+        ss._SOAPHandler.bridge = self.bridge
+        ss._SOAPHandler.token = None
+        ss._SOAPHandler.wsdl = _WSDL_PATH.read_bytes()
+        self._http = HTTPServer(('127.0.0.1', 0), ss._SOAPHandler)
+        port = self._http.server_address[1]
+        self.url = f'http://127.0.0.1:{port}/FragalyseQtService'
+        self._thread = threading.Thread(
+            target=self._http.serve_forever, daemon=True)
+        self._thread.start()
+
+    def call(self, body_xml: str):
+        """Send a SOAP request while pumping Qt events on the main thread."""
+        box = {}
+        done = threading.Event()
+        raw = _envelope(body_xml)
+
+        def _worker():
+            req = urllib.request.Request(
+                self.url, data=raw,
+                headers={'Content-Type': 'text/xml; charset=utf-8'},
+                method='POST',
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=15) as resp:
+                    box['status'] = resp.status
+                    box['body'] = resp.read()
+            except urllib.error.HTTPError as exc:
+                box['status'] = exc.code
+                box['body'] = exc.read()
+            finally:
+                done.set()
+
+        t = threading.Thread(target=_worker, daemon=True)
+        t.start()
+        while not done.wait(0.01):
+            self._qapp.processEvents()
+        t.join()
+        root = xml_fromstring(box['body'])
+        return box['status'], root
+
+    def close(self):
+        self._http.shutdown()
+        self._http.server_close()
+        (
+            ss._SOAPHandler.bridge,
+            ss._SOAPHandler.token,
+            ss._SOAPHandler.wsdl,
+        ) = self._prev
+
+
+@pytest.fixture
+def soap_env(qapp, tmp_path):
+    window = FragalyseApp()
+    window._db = SQLiteBackend(str(tmp_path / 'casework.db'))
+    window._refdb = RefProfileBackend(str(tmp_path / 'refprofiles.db'))
+    live = _LiveSOAP(qapp, window)
+    yield live
+    live.close()
+    window._db.close()
+    window._refdb.close()
+    window.close()
+
+
+def _seed_session_alleles(state):
+    """Populate deterministic sized peaks & allele calls on a FileState."""
+    state.Dye = ['FL', 'JOE', 'TMR-ET', 'CXR-ET', 'WEN']
+    state.dyerange = range(5)
+    state.peakchannels = np.array([1, 1, 2, 2, 3, 4])
+    state.peakpositions = np.array(
+        [1000.0, 1050.0, 1200.0, 1250.0, 1500.0, 1600.0])
+    state.peaksizes = np.array([106.0, 112.0, 130.0, 138.0, 170.0, 200.0])
+    state.peakheights = np.array([1200.0, 1150.0, 900.0, 880.0, 1500.0, 700.0])
+    state.peakfwhms = np.array([5.0] * 6)
+    state.peakareas = np.array([6000.0] * 6)
+    state.peaksaturated = np.array([False, False, False, False, True, False])
+    state.peakalleles = [
+        'AMEL:X', 'AMEL:Y',
+        'D8S1179:12', 'D8S1179:14',
+        'D22S1045:15',
+        'D6S1043:11',  # outside DDEM_LOCI_09, must be excluded from DDEM
+    ]
+
+
+# ---------------------------------------------------------------------------
+# 1. WSDL <-> server consistency
+# ---------------------------------------------------------------------------
+
+def test_wsdl_matches_soapserver_operations_and_types():
+    wsdl_root = xml_fromstring(_WSDL_PATH.read_bytes())
+    wns = '{http://schemas.xmlsoap.org/wsdl/}'
+    xns = '{http://www.w3.org/2001/XMLSchema}'
+
+    port_ops = {
+        el.attrib['name']
+        for el in wsdl_root.findall(f'.//{wns}portType/{wns}operation')
+    }
+    binding_ops = {
+        el.attrib['name']
+        for el in wsdl_root.findall(f'.//{wns}binding/{wns}operation')
+    }
+    handler_ops = {
+        name[4:] for name in dir(ss._SOAPHandler) if name.startswith('_op_')
+    }
+    assert port_ops == binding_ops == handler_ops
+    assert 'ExportDDEM' in port_ops
+
+    # Every portType operation must have matching request/response elements.
+    schema = wsdl_root.find(f'.//{xns}schema')
+    top_elements = {
+        el.attrib['name'] for el in schema.findall(f'{xns}element')
+    }
+    for op in port_ops:
+        assert op in top_elements, f'Missing request element for {op}'
+        assert f'{op}Response' in top_elements, (
+            f'Missing response element for {op}'
+        )
+
+    # Check AnalysisParams & PeakRecord fields in WSDL.
+    ctypes = {
+        ct.attrib['name']: [
+            e.attrib['name']
+            for e in ct.findall(f'{xns}sequence/{xns}element')
+        ]
+        for ct in schema.findall(f'{xns}complexType')
+    }
+    assert ctypes['AnalysisParams'] == [
+        'min_height', 'min_width', 'min_prominence',
+        'halfwindow_width', 'peak_window', 'baseline_correction',
+        'size_standard', 'sizing_method', 'panel',
+        'allele_min_height', 'homo_min_height', 'size_call',
+    ]
+    assert 'saturated' in ctypes['PeakRecord']
+    assert 'DDEMSpecimen' in ctypes
+
+
+# ---------------------------------------------------------------------------
+# 2. ExportDDEM tests
+# ---------------------------------------------------------------------------
+
+def test_export_ddem_single_and_multi_specimen(soap_env, tmp_path):
+    win = soap_env.window
+    # Open a real tab or seed a synthetic FileState tab
+    from fragalyseqt.fragalyseqt import FileState
+    st = FileState()
+    st.abif_raw = {'DATA1': [0, 10, 0], 'Dye#1': 5}
+    tab_w = win._create_tab_content(st)
+    win.file_states.append(st)
+    win.file_tab.addTab(tab_w, 'sample_01.hid')
+    _seed_session_alleles(st)
+
+    # Also store a reference profile in casework DB
+    prof = ReferenceProfile(
+        name='DB_SPEC_02',
+        role='受害人',
+        notes='Case note',
+        calls=[
+            AlleleCall('D3S1358', '15', '17'),
+            AlleleCall('vWA', '18', None),
+            AlleleCall('D6S1043', '11', '12'),  # outside DDEM_LOCI_09
+        ],
+    )
+    pid = store_profile(win._db, prof)
+
+    # Single specimen from session
+    status, root = soap_env.call(
+        '<fq:ExportDDEM>'
+        '<fq:dest_lab>LAB_NAT01</fq:dest_lab>'
+        '<fq:source_lab>LAB_PROV08</fq:source_lab>'
+        '<fq:submit_user>analyst_01</fq:submit_user>'
+        '<fq:submit_dt>2026-12-07T14:30:00</fq:submit_dt>'
+        '<fq:batch_id>BATCH_01</fq:batch_id>'
+        '<fq:kit>GoldenEye 20A</fq:kit>'
+        '<fq:specimen>'
+        '  <fq:session_id>0</fq:session_id>'
+        '  <fq:specimen_id>SPEC_S0</fq:specimen_id>'
+        '  <fq:category>嫌疑人</fq:category>'
+        '  <fq:comment>Swab A</fq:comment>'
+        '  <fq:case_id>CASE_2026_1</fq:case_id>'
+        '  <fq:source_id>Yes</fq:source_id>'
+        '  <fq:partial>true</fq:partial>'
+        '  <fq:reading_by>reviewer_02</fq:reading_by>'
+        '  <fq:reading_dt>2026-12-07T15:00:00</fq:reading_dt>'
+        '</fq:specimen>'
+        '</fq:ExportDDEM>'
+    )
+    assert status == 200
+    xml_text = root.findtext(f'.//{_F}ExportDDEMResponse/{_F}xml_content')
+    assert xml_text is not None
+    ddem_root = xml_fromstring(xml_text.encode('utf-8'))
+    assert ddem_root.tag == f'{_D}NDNADImportFile'
+    assert ddem_root.findtext(f'{_D}HEADERVERSION') == '0.9'
+    assert ddem_root.findtext(f'{_D}MESSAGETYPE') == 'Import'
+    assert ddem_root.findtext(f'{_D}DESTINATIONLAB') == 'LAB_NAT01'
+    assert ddem_root.findtext(f'{_D}SOURCELAB') == 'LAB_PROV08'
+    assert ddem_root.findtext(f'{_D}BATCHID') == 'BATCH_01'
+    # Leading/trailing whitespace in DDEM KitType must be preserved
+    assert ddem_root.findtext(f'{_D}KIT') == ' GoldenEye 20A '
+
+    specs = ddem_root.findall(f'{_D}SPECIMEN')
+    assert len(specs) == 1
+    sp0 = specs[0]
+    assert sp0.get('CASEID') == 'CASE_2026_1'
+    assert sp0.get('SOURCEID') == 'Yes'
+    assert sp0.get('PARTIAL') == 'true'
+    assert sp0.findtext(f'{_D}SPECIMENID') == 'SPEC_S0'
+    assert sp0.findtext(f'{_D}SPECIMENCATEGORY') == '嫌疑人'
+    assert sp0.findtext(f'{_D}SPECIMENCOMMENT') == 'Swab A'
+
+    loci = sp0.findall(f'{_D}LOCUS')
+    loc_names = {el.findtext(f'{_D}LOCUSNAME') for el in loci}
+    assert loc_names == {'AMEL', 'D8S1179', 'D22S1045'}
+    for loc_el in loci:
+        assert loc_el.get('BATCHID') == 'BATCH_01'
+        assert loc_el.get('KIT') == ' GoldenEye 20A '
+        assert loc_el.findtext(f'{_D}READINGBY') == 'reviewer_02'
+        assert loc_el.findtext(f'{_D}READINGDATETIME') == '2026-12-07T15:00:00'
+
+    # Roundtrip via profiles_from_codis_xml
+    out_xml = tmp_path / 'soap_ddem.xml'
+    out_xml.write_text(xml_text, encoding='utf-8')
+    imported = profiles_from_codis_xml(str(out_xml))
+    assert len(imported) == 1
+    assert imported[0].name == 'SPEC_S0'
+    assert imported[0].role == '嫌疑人'
+    assert {c.marker for c in imported[0].calls} == {
+        'AMEL', 'D8S1179', 'D22S1045'
+    }
+
+    # Multi-specimen: open session + DB profile from casework
+    status2, root2 = soap_env.call(
+        '<fq:ExportDDEM>'
+        '<fq:dest_lab>LAB_NAT01</fq:dest_lab>'
+        '<fq:source_lab>LAB_PROV08</fq:source_lab>'
+        '<fq:submit_user>analyst_01</fq:submit_user>'
+        '<fq:submit_dt>2026-12-07T14:30:00</fq:submit_dt>'
+        '<fq:specimen>'
+        '  <fq:session_id>0</fq:session_id>'
+        '  <fq:category>嫌疑人</fq:category>'
+        '</fq:specimen>'
+        '<fq:specimen>'
+        f'  <fq:profile_id>{pid}</fq:profile_id>'
+        '  <fq:database>casework</fq:database>'
+        '</fq:specimen>'
+        '</fq:ExportDDEM>'
+    )
+    assert status2 == 200
+    xml_text2 = root2.findtext(f'.//{_F}ExportDDEMResponse/{_F}xml_content')
+    ddem2 = xml_fromstring(xml_text2.encode('utf-8'))
+    specs2 = ddem2.findall(f'{_D}SPECIMEN')
+    assert len(specs2) == 2
+    assert specs2[0].findtext(f'{_D}SPECIMENID') == 'sample_01'
+    assert specs2[1].findtext(f'{_D}SPECIMENID') == 'DB_SPEC_02'
+    assert specs2[1].findtext(f'{_D}SPECIMENCATEGORY') == '受害人'
+    loc_names2 = {
+        el.findtext(f'{_D}LOCUSNAME') for el in specs2[1].findall(f'{_D}LOCUS')
+    }
+    assert loc_names2 == {'D3S1358', 'vWA'}
+
+
+def test_export_ddem_validation_errors(soap_env):
+    win = soap_env.window
+    from fragalyseqt.fragalyseqt import FileState
+    st = FileState()
+    st.abif_raw = {'DATA1': [0, 10, 0], 'Dye#1': 5}
+    tab_w = win._create_tab_content(st)
+    win.file_states.append(st)
+    win.file_tab.addTab(tab_w, 's0.hid')
+    _seed_session_alleles(st)
+
+    # Missing specimens
+    status, root = soap_env.call(
+        '<fq:ExportDDEM>'
+        '<fq:dest_lab>L1</fq:dest_lab>'
+        '<fq:source_lab>L2</fq:source_lab>'
+        '<fq:submit_user>u1</fq:submit_user>'
+        '</fq:ExportDDEM>'
+    )
+    assert status == 500
+    assert root.findtext('.//faultcode') == 'soap:Client'
+
+    # Invalid DDEM category
+    status, root = soap_env.call(
+        '<fq:ExportDDEM>'
+        '<fq:dest_lab>L1</fq:dest_lab>'
+        '<fq:source_lab>L2</fq:source_lab>'
+        '<fq:submit_user>u1</fq:submit_user>'
+        '<fq:specimen>'
+        '  <fq:session_id>0</fq:session_id>'
+        '  <fq:category>NotACategory</fq:category>'
+        '</fq:specimen>'
+        '</fq:ExportDDEM>'
+    )
+    assert status == 500
+    assert root.findtext('.//faultcode') == 'soap:Client'
+
+    # Duplicate specimen_id
+    status, root = soap_env.call(
+        '<fq:ExportDDEM>'
+        '<fq:dest_lab>L1</fq:dest_lab>'
+        '<fq:source_lab>L2</fq:source_lab>'
+        '<fq:submit_user>u1</fq:submit_user>'
+        '<fq:specimen>'
+        '  <fq:session_id>0</fq:session_id>'
+        '  <fq:specimen_id>DUP_1</fq:specimen_id>'
+        '  <fq:category>嫌疑人</fq:category>'
+        '</fq:specimen>'
+        '<fq:specimen>'
+        '  <fq:session_id>0</fq:session_id>'
+        '  <fq:specimen_id>DUP_1</fq:specimen_id>'
+        '  <fq:category>嫌疑人</fq:category>'
+        '</fq:specimen>'
+        '</fq:ExportDDEM>'
+    )
+    assert status == 500
+    assert root.findtext('.//faultcode') == 'soap:Client'
+    assert 'DUP_1' in (root.findtext('.//faultstring') or '')
+
+    # Negative session_id rejected (must not wrap around Python list)
+    status, root = soap_env.call(
+        '<fq:ExportDDEM>'
+        '<fq:dest_lab>L1</fq:dest_lab>'
+        '<fq:source_lab>L2</fq:source_lab>'
+        '<fq:submit_user>u1</fq:submit_user>'
+        '<fq:specimen>'
+        '  <fq:session_id>-1</fq:session_id>'
+        '  <fq:category>嫌疑人</fq:category>'
+        '</fq:specimen>'
+        '</fq:ExportDDEM>'
+    )
+    assert status == 500
+    assert root.findtext('.//faultcode') == 'soap:Client'
+
+
+# ---------------------------------------------------------------------------
+# 3. GetAnalysisParams & SetAnalysisParams
+# ---------------------------------------------------------------------------
+
+def test_get_and_set_analysis_params_with_new_fields(soap_env):
+    win = soap_env.window
+    from fragalyseqt.fragalyseqt import FileState
+    st = FileState()
+    # Provide minimal synthetic data so reanalyse() runs cleanly
+    st.abif_raw = {
+        'DATA1': [0] * 100,
+        'DATA2': [0] * 100,
+        'Dye#1': 2,
+    }
+    st.udatac = ['DATA1', 'DATA2']
+    st.Dye = ['6-FAM', 'VIC']
+    st.dyerange = range(2)
+    tab_w = win._create_tab_content(st)
+    win.file_states.append(st)
+    win.file_tab.addTab(tab_w, 'params_test.fsa')
+
+    # Read defaults
+    status, root = soap_env.call(
+        '<fq:GetAnalysisParams><fq:session_id>0</fq:session_id>'
+        '</fq:GetAnalysisParams>'
+    )
+    assert status == 200
+    p_el = root.find(f'.//{_F}GetAnalysisParamsResponse/{_F}params')
+    assert p_el is not None
+    # Verify integer formatting (no '.0' from pyqtgraph SpinBox float)
+    assert p_el.findtext(f'{_F}min_height') == '75'
+    assert p_el.findtext(f'{_F}min_width') == '4'
+    assert p_el.findtext(f'{_F}min_prominence') == '75'
+    assert p_el.findtext(f'{_F}halfwindow_width') == '15'
+    assert p_el.findtext(f'{_F}allele_min_height') == '100'
+    assert p_el.findtext(f'{_F}homo_min_height') == '200'
+    assert p_el.findtext(f'{_F}baseline_correction') == 'false'
+    assert p_el.findtext(f'{_F}size_call') == 'false'
+
+    # Update new and existing params
+    status, root = soap_env.call(
+        '<fq:SetAnalysisParams>'
+        '<fq:session_id>0</fq:session_id>'
+        '<fq:params>'
+        '  <fq:min_height>120</fq:min_height>'
+        '  <fq:peak_window>61</fq:peak_window>'
+        '  <fq:allele_min_height>150</fq:allele_min_height>'
+        '  <fq:homo_min_height>350</fq:homo_min_height>'
+        '  <fq:baseline_correction>true</fq:baseline_correction>'
+        '  <fq:size_call>false</fq:size_call>'
+        '</fq:params>'
+        '</fq:SetAnalysisParams>'
+    )
+    assert status == 200
+    assert root.findtext(
+        f'.//{_F}SetAnalysisParamsResponse/{_F}success') == 'true'
+
+    # Read back and verify
+    status, root = soap_env.call(
+        '<fq:GetAnalysisParams><fq:session_id>0</fq:session_id>'
+        '</fq:GetAnalysisParams>'
+    )
+    assert status == 200
+    p_el = root.find(f'.//{_F}GetAnalysisParamsResponse/{_F}params')
+    assert p_el.findtext(f'{_F}min_height') == '120'
+    assert p_el.findtext(f'{_F}peak_window') == '61'
+    assert p_el.findtext(f'{_F}allele_min_height') == '150'
+    assert p_el.findtext(f'{_F}homo_min_height') == '350'
+    assert p_el.findtext(f'{_F}baseline_correction') == 'true'
+    assert st.do_BCD is True
+
+    # Validation: out-of-range allele_min_height (min is 1)
+    status, root = soap_env.call(
+        '<fq:SetAnalysisParams>'
+        '<fq:session_id>0</fq:session_id>'
+        '<fq:params><fq:allele_min_height>0</fq:allele_min_height></fq:params>'
+        '</fq:SetAnalysisParams>'
+    )
+    assert status == 500
+    assert root.findtext('.//faultcode') == 'soap:Client'
+
+    # Validation: invalid boolean string
+    status, root = soap_env.call(
+        '<fq:SetAnalysisParams>'
+        '<fq:session_id>0</fq:session_id>'
+        '<fq:params><fq:baseline_correction>maybe</fq:baseline_correction>'
+        '</fq:params>'
+        '</fq:SetAnalysisParams>'
+    )
+    assert status == 500
+    assert root.findtext('.//faultcode') == 'soap:Client'
+
+    # Validation: unknown sizing_method
+    status, root = soap_env.call(
+        '<fq:SetAnalysisParams>'
+        '<fq:session_id>0</fq:session_id>'
+        '<fq:params><fq:sizing_method>NonExistent</fq:sizing_method>'
+        '</fq:params>'
+        '</fq:SetAnalysisParams>'
+    )
+    assert status == 500
+    assert root.findtext('.//faultcode') == 'soap:Client'
+
+
+# ---------------------------------------------------------------------------
+# 4. Bug-fix regression tests (DB routing, WSDL wrappers, readonly, bounds)
+# ---------------------------------------------------------------------------
+
+def test_import_and_crud_ref_profiles_with_database_and_wrappers(soap_env):
+    from base64 import b64encode
+
+    ddem_xml = build_ddem_xml(
+        [{
+            'specimen_id': 'IMP_001',
+            'category': '嫌疑人',
+            'comment': 'Imported via SOAP',
+            'case_id': 'CASE_IMP',
+            'source_id': 'Yes',
+            'partial': False,
+            'loci': {
+                'D3S1358': ['15', '17'],
+                'vWA': ['18'],
+                'FGA': ['21', '23'],
+            },
+        }],
+        dest_lab='LAB_A',
+        source_lab='LAB_B',
+        submit_user='op1',
+        submit_dt='2026-12-07T12:00:00',
+    )
+    xml_b64 = b64encode(ddem_xml.encode('utf-8')).decode('ascii')
+
+    # Missing database must be rejected with soap:Client
+    status, root = soap_env.call(
+        '<fq:ImportRefProfile>'
+        f'<fq:xml_b64>{xml_b64}</fq:xml_b64>'
+        '</fq:ImportRefProfile>'
+    )
+    assert status == 500
+    assert root.findtext('.//faultcode') == 'soap:Client'
+
+    # Import into casework DB (previously broke: role passed as database)
+    status, root = soap_env.call(
+        '<fq:ImportRefProfile>'
+        f'<fq:xml_b64>{xml_b64}</fq:xml_b64>'
+        '<fq:database>casework</fq:database>'
+        '<fq:role>受害人</fq:role>'
+        '</fq:ImportRefProfile>'
+    )
+    assert status == 200
+    pids = [
+        int(el.text)
+        for el in root.findall(
+            f'.//{_F}ImportRefProfileResponse/{_F}profile_id')
+    ]
+    assert len(pids) == 1
+    cw_pid = pids[0]
+
+    # Import into refprofiles database too
+    status, root = soap_env.call(
+        '<fq:ImportRefProfile>'
+        f'<fq:xml_b64>{xml_b64}</fq:xml_b64>'
+        '<fq:database>refprofiles</fq:database>'
+        '</fq:ImportRefProfile>'
+    )
+    assert status == 200
+    ref_pids = [
+        int(el.text)
+        for el in root.findall(
+            f'.//{_F}ImportRefProfileResponse/{_F}profile_id')
+    ]
+    assert len(ref_pids) == 1
+    ref_pid = ref_pids[0]
+
+    # ListRefProfiles filtered by database
+    status, root = soap_env.call(
+        '<fq:ListRefProfiles><fq:database>casework</fq:database>'
+        '</fq:ListRefProfiles>'
+    )
+    assert status == 200
+    cw_list = root.findall(f'.//{_F}ListRefProfilesResponse/{_F}profile')
+    assert len(cw_list) == 1
+    assert cw_list[0].findtext(f'{_F}role') == '受害人'
+    assert cw_list[0].findtext(f'{_F}database') == 'casework'
+
+    # GetRefProfile must wrap response in <profile> per WSDL
+    status, root = soap_env.call(
+        '<fq:GetRefProfile>'
+        f'<fq:profile_id>{cw_pid}</fq:profile_id>'
+        '<fq:database>casework</fq:database>'
+        '</fq:GetRefProfile>'
+    )
+    assert status == 200
+    prof_el = root.find(f'.//{_F}GetRefProfileResponse/{_F}profile')
+    assert prof_el is not None
+    assert prof_el.findtext(f'{_F}id') == str(cw_pid)
+    assert prof_el.findtext(f'{_F}name') == 'IMP_001'
+    assert prof_el.findtext(f'{_F}role') == '受害人'
+    calls = prof_el.findall(f'{_F}allele_call')
+    assert len(calls) == 3
+
+    # UpdateRefProfile in casework DB
+    status, root = soap_env.call(
+        '<fq:UpdateRefProfile>'
+        f'<fq:profile_id>{cw_pid}</fq:profile_id>'
+        '<fq:database>casework</fq:database>'
+        '<fq:name>IMP_001_UPDATED</fq:name>'
+        '</fq:UpdateRefProfile>'
+    )
+    assert status == 200
+    new_cw_pid = int(root.findtext(
+        f'.//{_F}UpdateRefProfileResponse/{_F}new_profile_id'))
+    assert new_cw_pid != cw_pid
+
+    # DeleteRefProfile in refprofiles DB
+    status, root = soap_env.call(
+        '<fq:DeleteRefProfile>'
+        f'<fq:profile_id>{ref_pid}</fq:profile_id>'
+        '<fq:database>refprofiles</fq:database>'
+        '</fq:DeleteRefProfile>'
+    )
+    assert status == 200
+    assert root.findtext(
+        f'.//{_F}DeleteRefProfileResponse/{_F}success') == 'true'
+
+
+def test_compare_identity_and_kinship_result_wrapper(soap_env):
+    win = soap_env.window
+    p1 = store_profile(
+        win._refdb,
+        ReferenceProfile(
+            name='Q_PROF',
+            role='Suspect',
+            calls=[
+                AlleleCall('D3S1358', '15', '17'),
+                AlleleCall('vWA', '16', '18'),
+            ],
+        ),
+    )
+    p2 = store_profile(
+        win._refdb,
+        ReferenceProfile(
+            name='R_PROF',
+            role='Evidence',
+            calls=[
+                AlleleCall('D3S1358', '15', '17'),
+                AlleleCall('vWA', '16', '18'),
+            ],
+        ),
+    )
+
+    # Pick any available bundled frequency table
+    status, root = soap_env.call('<fq:ListFreqTables/>')
+    assert status == 200
+    tables = [
+        el.text
+        for el in root.findall(f'.//{_F}ListFreqTablesResponse/{_F}table_name')
+    ]
+    assert tables, 'Expected at least one bundled frequency table'
+    table_name = tables[0]
+
+    # CompareIdentity must wrap result in <result> per WSDL
+    status, root = soap_env.call(
+        '<fq:CompareIdentity>'
+        f'<fq:profile_id_q>{p1}</fq:profile_id_q>'
+        '<fq:database_q>refprofiles</fq:database_q>'
+        f'<fq:profile_id_r>{p2}</fq:profile_id_r>'
+        '<fq:database_r>refprofiles</fq:database_r>'
+        f'<fq:table_name>{table_name}</fq:table_name>'
+        '</fq:CompareIdentity>'
+    )
+    assert status == 200
+    res_el = root.find(f'.//{_F}CompareIdentityResponse/{_F}result')
+    assert res_el is not None
+    assert int(res_el.findtext(f'{_F}n_loci')) >= 1
+    assert res_el.findtext(f'{_F}combined_stat') is not None
+
+    # CompareKinship must also wrap result in <result> per WSDL
+    status, root = soap_env.call(
+        '<fq:CompareKinship>'
+        f'<fq:profile_id_q>{p1}</fq:profile_id_q>'
+        '<fq:database_q>refprofiles</fq:database_q>'
+        f'<fq:profile_id_r>{p2}</fq:profile_id_r>'
+        '<fq:database_r>refprofiles</fq:database_r>'
+        f'<fq:table_name>{table_name}</fq:table_name>'
+        '<fq:relationship>Parent-Child</fq:relationship>'
+        '</fq:CompareKinship>'
+    )
+    assert status == 200
+    res_el = root.find(f'.//{_F}CompareKinshipResponse/{_F}result')
+    assert res_el is not None
+    assert int(res_el.findtext(f'{_F}n_loci')) >= 1
+
+
+def test_readonly_session_negative_id_and_saturated_peak(soap_env):
+    from numpy import array as nparray
+    from fragalyseqt.fragalyseqt import FileState
+
+    win = soap_env.window
+    st = FileState()
+    st.readonly = True
+    st.abif_raw = {}  # readonly DB tabs have empty dict
+    st.Dye = ['6-FAM', 'VIC']
+    st.dyerange = range(2)
+    st.peakchannels = nparray([1, 2])
+    st.peakpositions = nparray([1200.0, 2200.0])
+    st.peaksizes = nparray([135.2, 210.5])
+    st.peakheights = nparray([5000.0, 42000.0])
+    st.peakfwhms = nparray([5.0, 7.5])
+    st.peakareas = nparray([26612.5, 335317.5])
+    st.peaksaturated = nparray([False, True], dtype=bool)
+    st.peakalleles = ['D3S1358:15', 'FGA:22']
+
+    tab_w = win._create_tab_content(st)
+    win.file_states.append(st)
+    win.file_tab.addTab(tab_w, 'ro_sample.hid [RO]')
+
+    # GetSessionList must not crash on empty abif_raw
+    status, root = soap_env.call('<fq:GetSessionList/>')
+    assert status == 200
+    sessions = root.findall(f'.//{_F}GetSessionListResponse/{_F}session')
+    assert len(sessions) == 1
+    assert sessions[0].findtext(f'{_F}file_name') == 'ro_sample.hid [RO]'
+    assert sessions[0].findtext(f'{_F}instrument') != ''
+
+    # GetPeakTable exposes saturated flag
+    status, root = soap_env.call(
+        '<fq:GetPeakTable><fq:session_id>0</fq:session_id></fq:GetPeakTable>'
+    )
+    assert status == 200
+    peaks = root.findall(f'.//{_F}GetPeakTableResponse/{_F}peak')
+    assert len(peaks) == 2
+    assert peaks[0].findtext(f'{_F}saturated') == 'false'
+    assert peaks[1].findtext(f'{_F}saturated') == 'true'
+
+    # SetAnalysisParams on readonly session must fail with soap:Client
+    status, root = soap_env.call(
+        '<fq:SetAnalysisParams>'
+        '<fq:session_id>0</fq:session_id>'
+        '<fq:params><fq:min_height>100</fq:min_height></fq:params>'
+        '</fq:SetAnalysisParams>'
+    )
+    assert status == 500
+    assert root.findtext('.//faultcode') == 'soap:Client'
+
+    # Negative session_id must be rejected cleanly (no wrap-around)
+    status, root = soap_env.call(
+        '<fq:GetAnalysisParams><fq:session_id>-1</fq:session_id>'
+        '</fq:GetAnalysisParams>'
+    )
+    assert status == 500
+    assert root.findtext('.//faultcode') == 'soap:Client'

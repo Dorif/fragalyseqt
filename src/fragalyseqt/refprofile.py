@@ -115,10 +115,11 @@ def profiles_from_codis_xml(path: str) -> list[ReferenceProfile]:
     from .safexml import parse as _parse
 
     root = _parse(path).getroot()
-    # Auto-detect the namespace from the root element so any CODIS CMF flavour
-    # is read transparently: standard Import CMF 3.2/3.3
+    # Auto-detect the namespace from the root element so any CODIS/DDEM XML
+    # flavour is read transparently: standard Import CMF 3.2/3.3
     # (urn:CODISImportFile-schema), Rapid Import CMF
-    # (urn:CODISRapidImportFile-schema) and namespace-less files all share the
+    # (urn:CODISRapidImportFile-schema), DDEM v0.9
+    # (urn:NDNADImportFile-schema) and namespace-less files all share the
     # same SPECIMEN/LOCUS/ALLELE element names.
     ns = root.tag[:root.tag.index('}') + 1] if root.tag.startswith('{') else ''
 
@@ -129,8 +130,20 @@ def profiles_from_codis_xml(path: str) -> list[ReferenceProfile]:
     for spec in root.iter(_t('SPECIMEN')):
         sid_el = spec.find(_t('SPECIMENID'))
         cat_el = spec.find(_t('SPECIMENCATEGORY'))
-        name = sid_el.text.strip() if sid_el is not None and sid_el.text else 'Unknown'
-        role = cat_el.text.strip() if cat_el is not None and cat_el.text else None
+        cmt_el = spec.find(_t('SPECIMENCOMMENT'))
+        name = (sid_el.text.strip()
+                if sid_el is not None and sid_el.text else 'Unknown')
+        role = (cat_el.text.strip()
+                if cat_el is not None and cat_el.text else None)
+        comment = (cmt_el.text.strip()
+                   if cmt_el is not None and cmt_el.text else '')
+        case_id = (spec.get('CASEID') or '').strip()
+        note_parts = []
+        if case_id:
+            note_parts.append(f'Case ID: {case_id}')
+        if comment:
+            note_parts.append(comment)
+        notes = '; '.join(note_parts) if note_parts else None
 
         calls = []
         for locus in spec.iter(_t('LOCUS')):
@@ -149,7 +162,8 @@ def profiles_from_codis_xml(path: str) -> list[ReferenceProfile]:
                     allele1=alleles[0],
                     allele2=alleles[1] if len(alleles) > 1 else None,))
         if calls:
-            results.append(ReferenceProfile(name=name, role=role, calls=calls))
+            results.append(ReferenceProfile(
+                name=name, role=role, notes=notes, calls=calls))
 
     return results
 

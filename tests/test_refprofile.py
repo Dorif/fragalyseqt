@@ -197,3 +197,40 @@ def test_profiles_from_codis_xml(tmp_path):
     assert vwa.allele2 is None
     assert profiles[1].name == 'CASE-002'
     assert profiles[1].role is None
+
+
+def test_profiles_from_ddem_xml(tmp_path):
+    from fragalyseqt.refprofile import profiles_from_codis_xml
+    NS = 'urn:NDNADImportFile-schema'
+    xml = f"""<?xml version="1.0" encoding="UTF-8"?>
+<NDNADImportFile xmlns="{NS}">
+  <HEADERVERSION>0.9</HEADERVERSION>
+  <MESSAGETYPE>Import</MESSAGETYPE>
+  <DESTINATIONLAB>LAB01</DESTINATIONLAB>
+  <SOURCELAB>LAB02</SOURCELAB>
+  <SUBMITBYUSERID>analyst</SUBMITBYUSERID>
+  <SUBMITDATETIME>2026-11-25T14:30:00</SUBMITDATETIME>
+  <SPECIMEN CASEID="CASE-09" SOURCEID="Yes" PARTIAL="false">
+    <SPECIMENID>DDEM-001</SPECIMENID>
+    <SPECIMENCATEGORY>嫌疑人</SPECIMENCATEGORY>
+    <SPECIMENCOMMENT>Swab sample</SPECIMENCOMMENT>
+    <LOCUS BATCHID="B1" KIT="Identifiler">
+      <LOCUSNAME>D8S1179</LOCUSNAME>
+      <READINGBY>analyst</READINGBY>
+      <READINGDATETIME>2026-11-25T14:30:00</READINGDATETIME>
+      <ALLELE ALLELEREQUIRED="false"><ALLELEVALUE>12</ALLELEVALUE></ALLELE>
+      <ALLELE ALLELEREQUIRED="false"><ALLELEVALUE>14</ALLELEVALUE></ALLELE>
+    </LOCUS>
+  </SPECIMEN>
+</NDNADImportFile>"""
+    path = tmp_path / 'ddem.xml'
+    path.write_text(xml, encoding='utf-8')
+    profiles = profiles_from_codis_xml(str(path))
+    assert len(profiles) == 1
+    assert profiles[0].name == 'DDEM-001'
+    assert profiles[0].role == '嫌疑人'
+    assert profiles[0].notes == 'Case ID: CASE-09; Swab sample'
+    assert len(profiles[0].calls) == 1
+    assert profiles[0].calls[0].marker == 'D8S1179'
+    assert profiles[0].calls[0].allele1 == '12'
+    assert profiles[0].calls[0].allele2 == '14'

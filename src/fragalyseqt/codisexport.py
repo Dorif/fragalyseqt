@@ -19,7 +19,7 @@ from xml.dom.minidom import parseString
 from datetime import datetime
 from pyqtgraph import FileDialog
 from pyqtgraph.Qt.QtWidgets import (
-    QDialog, QVBoxLayout, QGridLayout,
+    QDialog, QVBoxLayout, QHBoxLayout, QGridLayout,
     QDialogButtonBox, QTableWidget, QTableWidgetItem,
     QComboBox, QLineEdit, QLabel, QHeaderView, QWidget,
 )
@@ -31,11 +31,13 @@ from .boxes import msgbox
 # The standard CMF 3.2/3.3 family shares the urn:CODISImportFile-schema layout
 # (the only difference is HEADERVERSION and the set of valid loci); the Rapid
 # Import CMF is a distinct urn:CODISRapidImportFile-schema layout described in
-# the CODIS Rapid Import CMF Interface Specification (R17).
+# the CODIS Rapid Import CMF Interface Specification (R17); DDEM 0.9 uses the
+# urn:NDNADImportFile-schema layout (DNA Data Exchange Message v0.9).
 FORMAT_CMF_32 = "CMF 3.2"
 FORMAT_CMF_33 = "CMF 3.3"
 FORMAT_RAPID = "Rapid Import CMF"
-EXPORT_FORMATS = (FORMAT_CMF_32, FORMAT_CMF_33, FORMAT_RAPID)
+FORMAT_DDEM_09 = "DDEM 0.9"
+EXPORT_FORMATS = (FORMAT_CMF_32, FORMAT_CMF_33, FORMAT_RAPID, FORMAT_DDEM_09)
 
 # ── Valid CMF 3.2 locus names (CODIS-32 Appendix-B LocusNameType) ────────────
 # Both TH01/THO1 and TPOX/TP0X are valid per the 3.2 XSD; keep whatever the
@@ -64,8 +66,16 @@ _YSTR_33 = frozenset([
 ])
 CODIS_LOCI_33 = _AUTOSOMAL_33 | _YSTR_33
 
+# ── Valid DDEM v0.9 locus names (LocusNameType enumeration) ──────────────────
+DDEM_LOCI_09 = frozenset([
+    "AMEL", "Amelogenin", "CSF1PO", "D13S317", "D16S539",
+    "D18S51", "D19S433", "D21S11", "D2S1338", "D3S1358",
+    "D5S818", "D7S820", "D8S1179", "FGA", "Penta D", "Penta E",
+    "TH01", "TPOX", "vWA", "D22S1045", "D2S441",
+])
+
 # Superset of all recognised loci — used for permissive aliasing/lookups.
-CODIS_LOCI = CODIS_LOCI_32 | CODIS_LOCI_33
+CODIS_LOCI = CODIS_LOCI_32 | CODIS_LOCI_33 | DDEM_LOCI_09
 
 # Map common panel marker-name variants to a canonical CODIS name. The map key
 # is the uppercased panel marker name; the mapped value is only used when it is
@@ -129,10 +139,110 @@ RAPID_SPECIMEN_CATEGORIES = [
     "Legal",
 ]
 
+# ── DDEM v0.9 taxonomies ─────────────────────────────────────────────────────
+# Standardized Simplified Chinese specimen categories (SpecimenCategoryType)
+# paired with their English descriptions for bilingual display in the UI.
+DDEM_CATEGORY_ITEMS = [
+    ("未知样本", "Forensic Unknown"),
+    ("嫌疑人", "Suspect"),
+    ("受害人", "Victim"),
+    ("罪犯", "Convicted Offender"),
+    ("混合样本", "Forensic Mixture"),
+    ("失踪人员", "Missing Person"),
+    ("已死亡个体", "Deceased Individual"),
+    ("排除嫌疑个体", "Elimination Individual"),
+    ("质控样本", "Quality Control Sample"),
+    ("能力测试样本", "Proficiency Testing Sample"),
+    ("群体遗传学样本", "Population Genetics Sample"),
+    ("生母", "Biological Mother"),
+    ("生父", "Biological Father"),
+    ("同胞", "Biological Sibling"),
+    ("子女", "Biological Child"),
+    ("双亲关系", "Biological Parents"),
+    ("嫌疑母", "Alleged Mother"),
+    ("嫌疑父", "Alleged Father"),
+    ("母系样本", "Maternal Lineage Sample"),
+    ("父系样本", "Paternal Lineage Sample"),
+    ("配偶", "Spouse"),
+    ("其他", "Other"),
+]
+DDEM_SPECIMEN_CATEGORIES = [zh for zh, _ in DDEM_CATEGORY_ITEMS]
+DDEM_CATEGORY_LABELS = dict(DDEM_CATEGORY_ITEMS)
+
+# Exact KitType enumerations for DDEM v0.9. Leading/trailing spaces on domestic
+# kit identifiers are part of the specification and must be preserved verbatim.
+DDEM_KITS = (
+    "GlobalFiler",
+    "Identifiler",
+    "Profiler Plus",
+    "PowerPlex 18",
+    "PowerPlex 21",
+    "PowerPlex 16",
+    "DNATyper 15",
+    "Sinofiler",
+    "SGM Plus",
+    " ACGU 17+1",
+    " GoldenEye 16A ",
+    " DNATyper 15 Plus ",
+    " GoldenEye 16BT",
+    " GoldenEye 16C",
+    " GoldenEye 20A ",
+)
+_DDEM_KIT_BY_STRIPPED = {k.strip().lower(): k for k in DDEM_KITS}
+
+DDEM_SOURCE_IDS = ("", "Yes", "No", "N/A")
+
+_DDEM_MIN_DT = datetime(1900, 1, 1, 0, 0, 0)
+_DDEM_MAX_DT = datetime(2079, 6, 6, 0, 0, 0)
+
+
+def normalize_ddem_kit(kit):
+    # Return the canonical DDEM v0.9 KitType literal (preserving required
+    # padding spaces), or "" when empty. Raises ValueError for unknown kits.
+    if not kit or not str(kit).strip():
+        return ""
+    if kit in DDEM_KITS:
+        return kit
+    canonical = _DDEM_KIT_BY_STRIPPED.get(str(kit).strip().lower())
+    if canonical is not None:
+        return canonical
+    raise ValueError(f"Unsupported DDEM 0.9 kit: {kit!r}")
+
+
+def _validate_ddem_datetime(value, field_name):
+    text = (value or "").strip()
+    try:
+        dt = datetime.strptime(text, "%Y-%m-%dT%H:%M:%S")
+    except ValueError as exc:
+        raise ValueError(
+            f"{field_name} must use ISO-8601 format YYYY-MM-DDThh:mm:ss "
+            f"(got {value!r})."
+        ) from exc
+    if not (_DDEM_MIN_DT < dt < _DDEM_MAX_DT):
+        raise ValueError(
+            f"{field_name} must be between 1900-01-01T00:00:00 and "
+            f"2079-06-06T00:00:00 (got {text!r})."
+        )
+    return text
+
+
+def _validate_ddem_str(value, field_name, min_len, max_len):
+    text = "" if value is None else str(value)
+    if len(text) < min_len or len(text) > max_len:
+        raise ValueError(
+            f"{field_name} length must be between {min_len} and {max_len} "
+            f"characters (got {len(text)})."
+        )
+    return text
+
 
 def valid_loci_for(export_format):
     # Return the frozenset of valid locus names for an export format.
-    return CODIS_LOCI_32 if export_format == FORMAT_CMF_32 else CODIS_LOCI_33
+    if export_format == FORMAT_CMF_32:
+        return CODIS_LOCI_32
+    if export_format == FORMAT_DDEM_09:
+        return DDEM_LOCI_09
+    return CODIS_LOCI_33
 
 
 def to_codis_locus(name, valid=CODIS_LOCI):
@@ -333,6 +443,180 @@ def build_rapid_cmf_xml(rows, dest_ori, source_ori, msg_creator, msg_dt,
     return _pretty_xml(root)
 
 
+def build_ddem_xml(rows, dest_lab, source_lab, submit_user,
+                   submit_dt, batch_id="", kit=""):
+    # Build a DDEM v0.9 XML string (urn:NDNADImportFile-schema).
+    #
+    # Enforces DDEM v0.9 structural, enumeration, length, date-range and
+    # document-level uniqueness constraints (UNIQUE_SPEC, UNIQUE_LOCI).
+    #
+    # rows — list of dicts:
+    #     specimen_id  str   (required, 1..24 chars, unique across file)
+    #     category     str   (required, one of DDEM_SPECIMEN_CATEGORIES)
+    #     comment      str   (optional, 0..255 chars)
+    #     case_id      str   (optional, 0..32 chars, CASEID attribute)
+    #     source_id    str   (optional, "Yes"|"No"|"N/A", SOURCEID attribute)
+    #     partial      bool|None (optional, PARTIAL attribute)
+    #     loci         dict  {locus_name: alleles} or list of locus dicts;
+    #                        1..40 loci per specimen, unique per specimen.
+    #                        Each allele may be a str or (value, required) /
+    #                        {"value": str, "required": bool} (1..8 per locus).
+    NS = "urn:NDNADImportFile-schema"
+    ET.register_namespace("", NS)
+
+    dest_lab = _validate_ddem_str(
+        (dest_lab or "").strip(), "DESTINATIONLAB", 1, 10)
+    source_lab = _validate_ddem_str(
+        (source_lab or "").strip(), "SOURCELAB", 1, 10)
+    submit_user = _validate_ddem_str(
+        (submit_user or "").strip(), "SUBMITBYUSERID", 1, 20)
+    submit_dt = _validate_ddem_datetime(submit_dt, "SUBMITDATETIME")
+    batch_id = _validate_ddem_str(
+        (batch_id or "").strip(), "BATCHID", 0, 32)
+    kit = normalize_ddem_kit(kit)
+
+    if not rows:
+        raise ValueError("DDEM 0.9 requires at least one specimen.")
+
+    def sub(parent, tag, text=None, attrib=None):
+        el = ET.SubElement(parent, f"{{{NS}}}{tag}", attrib or {})
+        if text is not None:
+            el.text = text
+        return el
+
+    root = ET.Element(f"{{{NS}}}NDNADImportFile")
+    sub(root, "HEADERVERSION", "0.9")
+    sub(root, "MESSAGETYPE", "Import")
+    sub(root, "DESTINATIONLAB", dest_lab)
+    sub(root, "SOURCELAB", source_lab)
+    sub(root, "SUBMITBYUSERID", submit_user)
+    sub(root, "SUBMITDATETIME", submit_dt)
+    if batch_id:
+        sub(root, "BATCHID", batch_id)
+    if kit:
+        sub(root, "KIT", kit)
+
+    seen_specimens = set()
+    valid_categories = set(DDEM_SPECIMEN_CATEGORIES)
+    valid_source_ids = {"Yes", "No", "N/A"}
+
+    for row in rows:
+        spec_id = _validate_ddem_str(
+            (row.get("specimen_id") or "").strip(), "SPECIMENID", 1, 24)
+        if spec_id in seen_specimens:
+            raise ValueError(
+                f"Duplicate SPECIMENID in DDEM 0.9 file: {spec_id!r}")
+        seen_specimens.add(spec_id)
+
+        category = (row.get("category") or "").strip()
+        if category not in valid_categories:
+            raise ValueError(
+                f"Unsupported DDEM 0.9 SPECIMENCATEGORY: {category!r}")
+
+        spec_attrib = {}
+        case_id = (row.get("case_id") or "").strip()
+        if case_id:
+            spec_attrib["CASEID"] = _validate_ddem_str(
+                case_id, "CASEID", 0, 32)
+        source_id = (row.get("source_id") or "").strip()
+        if source_id:
+            if source_id not in valid_source_ids:
+                raise ValueError(
+                    f"Unsupported DDEM 0.9 SOURCEID: {source_id!r}")
+            spec_attrib["SOURCEID"] = source_id
+        partial = row.get("partial")
+        if partial is not None:
+            spec_attrib["PARTIAL"] = "true" if bool(partial) else "false"
+
+        s_el = sub(root, "SPECIMEN", attrib=spec_attrib)
+        sub(s_el, "SPECIMENID", spec_id)
+        sub(s_el, "SPECIMENCATEGORY", category)
+        comment = (row.get("comment") or "").strip()
+        if comment:
+            sub(s_el, "SPECIMENCOMMENT",
+                _validate_ddem_str(comment, "SPECIMENCOMMENT", 0, 255))
+
+        raw_loci = row.get("loci")
+        if isinstance(raw_loci, dict):
+            locus_entries = [
+                {"name": lname, "alleles": alleles}
+                for lname, alleles in raw_loci.items()
+            ]
+        else:
+            locus_entries = list(raw_loci or [])
+
+        if not (1 <= len(locus_entries) <= 40):
+            raise ValueError(
+                f"Specimen {spec_id!r} must contain between 1 and 40 loci "
+                f"(got {len(locus_entries)})."
+            )
+
+        seen_loci = set()
+        seen_amel = False
+        for entry in locus_entries:
+            locus_name = (entry.get("name") or "").strip()
+            if locus_name not in DDEM_LOCI_09:
+                raise ValueError(
+                    f"Unsupported DDEM 0.9 LOCUSNAME: {locus_name!r}")
+            if locus_name in seen_loci:
+                raise ValueError(
+                    f"Duplicate LOCUSNAME {locus_name!r} "
+                    f"in specimen {spec_id!r}")
+            if locus_name in ("AMEL", "Amelogenin"):
+                if seen_amel:
+                    raise ValueError(
+                        f"Specimen {spec_id!r} cannot contain both AMEL and "
+                        "Amelogenin."
+                    )
+                seen_amel = True
+            seen_loci.add(locus_name)
+
+            loc_batch = entry.get("batch_id", batch_id)
+            loc_batch = _validate_ddem_str(
+                (loc_batch or "").strip(), "LOCUS/@BATCHID", 0, 32)
+            loc_kit = normalize_ddem_kit(entry.get("kit", kit))
+            loc_attrib = {}
+            if loc_batch:
+                loc_attrib["BATCHID"] = loc_batch
+            if loc_kit:
+                loc_attrib["KIT"] = loc_kit
+
+            reading_by = _validate_ddem_str(
+                (entry.get("reading_by") or submit_user).strip(),
+                "READINGBY", 1, 20)
+            reading_dt = _validate_ddem_datetime(
+                entry.get("reading_dt") or submit_dt, "READINGDATETIME")
+
+            alleles = list(entry.get("alleles") or [])
+            if not (1 <= len(alleles) <= 8):
+                raise ValueError(
+                    f"Locus {locus_name!r} in specimen {spec_id!r} must "
+                    f"contain between 1 and 8 alleles (got {len(alleles)})."
+                )
+
+            loc_el = sub(s_el, "LOCUS", attrib=loc_attrib)
+            sub(loc_el, "LOCUSNAME", locus_name)
+            sub(loc_el, "READINGBY", reading_by)
+            sub(loc_el, "READINGDATETIME", reading_dt)
+            for al in alleles:
+                if isinstance(al, dict):
+                    av = al.get("value", "")
+                    req = bool(al.get("required", False))
+                elif isinstance(al, (tuple, list)) and len(al) == 2:
+                    av, req = al[0], bool(al[1])
+                else:
+                    av, req = al, False
+                av_str = _validate_ddem_str(
+                    str(av).strip(), "ALLELEVALUE", 1, 10)
+                al_el = sub(
+                    loc_el, "ALLELE",
+                    attrib={"ALLELEREQUIRED": "true" if req else "false"},
+                )
+                sub(al_el, "ALLELEVALUE", av_str)
+
+    return _pretty_xml(root)
+
+
 class CODISExportDialog(QDialog):
     def __init__(self, file_states, tab_names, iface, parent=None):
         super().__init__(parent)
@@ -357,6 +641,13 @@ class CODISExportDialog(QDialog):
             return Qt.Checked
         except AttributeError:
             return Qt.CheckState.Checked
+
+    @staticmethod
+    def _unchecked_state():
+        try:
+            return Qt.Unchecked
+        except AttributeError:
+            return Qt.CheckState.Unchecked
 
     # ── UI construction ────────────────────────────────────────────────────
     def _build_ui(self):
@@ -389,20 +680,30 @@ class CODISExportDialog(QDialog):
         self._batch_id.setMaxLength(32)
         self._kit = QLineEdit()
         self._kit.setMaxLength(32)
+        self._ddem_kit = QComboBox()
+        self._ddem_kit.addItem("", "")
+        for k in DDEM_KITS:
+            self._ddem_kit.addItem(k.strip(), k)
+        kit_wrap = QWidget()
+        kit_layout = QHBoxLayout(kit_wrap)
+        kit_layout.setContentsMargins(0, 0, 0, 0)
+        kit_layout.addWidget(self._kit)
+        kit_layout.addWidget(self._ddem_kit)
         self._dt = QLineEdit()
         self._dt.setText(datetime.now().strftime("%Y-%m-%dT%H:%M:%S"))
 
+        self._dest_ori_lbl = QLabel(self._msg["codisdestori"])
         fields = [
-            (0, 0, self._msg["codisdestori"],   self._dest_ori),
-            (0, 2, self._msg["codissourcelab"], self._source_lab),
-            (1, 0, self._msg["codisanalyst"],   self._submit_user),
-            (1, 2, self._msg["codisbatch"],     self._batch_id),
-            (2, 0, self._msg["codiskit"],       self._kit),
-            (2, 2, self._msg["codisdt"],        self._dt),
+            (0, 0, self._dest_ori_lbl,                 self._dest_ori),
+            (0, 2, QLabel(self._msg["codissourcelab"]), self._source_lab),
+            (1, 0, QLabel(self._msg["codisanalyst"]),  self._submit_user),
+            (1, 2, QLabel(self._msg["codisbatch"]),    self._batch_id),
+            (2, 0, QLabel(self._msg["codiskit"]),      kit_wrap),
+            (2, 2, QLabel(self._msg["codisdt"]),       self._dt),
         ]
-        for row, col, label, widget in fields:
-            grid.addWidget(QLabel(label), row, col)
-            grid.addWidget(widget,        row, col + 1)
+        for row, col, label_widget, widget in fields:
+            grid.addWidget(label_widget, row, col)
+            grid.addWidget(widget,       row, col + 1)
         root_layout.addLayout(grid)
 
         # Rapid-only header block (Message ID + device fields)
@@ -436,9 +737,10 @@ class CODISExportDialog(QDialog):
 
         root_layout.addWidget(QLabel(self._msg["codisspecimens"]))
 
-        # Specimen table — columns 4–6 are Rapid-only.
+        # Specimen table: cols 4–6 are Rapid-only, cols 7–9 are DDEM-only.
         self._COL_UNIQUE, self._COL_FPDT, self._COL_OFFENSE = 4, 5, 6
-        self._table = QTableWidget(len(self._states), 7)
+        self._COL_CASEID, self._COL_SOURCEID, self._COL_PARTIAL = 7, 8, 9
+        self._table = QTableWidget(len(self._states), 10)
         self._table.setHorizontalHeaderLabels([
             "✓",
             self._msg["codisfile"],
@@ -447,6 +749,9 @@ class CODISExportDialog(QDialog):
             self._t("codisuniqueevent", "Unique Event ID"),
             self._t("codisfingerprintdt", "Fingerprint date/time"),
             self._t("codisarrestoffense", "Arrest offense"),
+            self._t("ddemcaseid", "Case ID"),
+            self._t("ddemsourceid", "Source ID"),
+            self._t("ddempartial", "Partial"),
         ])
         hdr = self._table.horizontalHeader()
         try:
@@ -456,21 +761,23 @@ class CODISExportDialog(QDialog):
             _to_contents = QHeaderView.ResizeMode.ResizeToContents
             _stretch = QHeaderView.ResizeMode.Stretch
         hdr.setSectionResizeMode(0, _to_contents)
-        for c in range(1, 7):
+        for c in range(1, 9):
             hdr.setSectionResizeMode(c, _stretch)
+        hdr.setSectionResizeMode(self._COL_PARTIAL, _to_contents)
         self._table.verticalHeader().setVisible(False)
 
+        _checked = self._checked_state()
+        _unchecked = self._unchecked_state()
         try:
-            _checked = Qt.Checked
             _checkable = Qt.ItemIsUserCheckable | Qt.ItemIsEnabled
             _no_edit = Qt.ItemIsEditable
         except AttributeError:
-            _checked = Qt.CheckState.Checked
             _checkable = Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled
             _no_edit = Qt.ItemFlag.ItemIsEditable
 
         dt_default = self._dt.text()
         self._cat_combos = []
+        self._source_id_combos = []
         for i, (state, name) in enumerate(zip(self._states, self._tab_names)):
             chk_item = QTableWidgetItem()
             chk_item.setCheckState(_checked)
@@ -493,6 +800,17 @@ class CODISExportDialog(QDialog):
             self._table.setItem(i, self._COL_UNIQUE, QTableWidgetItem(spec_id))
             self._table.setItem(i, self._COL_FPDT, QTableWidgetItem(dt_default))
             self._table.setItem(i, self._COL_OFFENSE, QTableWidgetItem(""))
+
+            # DDEM-only cells.
+            self._table.setItem(i, self._COL_CASEID, QTableWidgetItem(""))
+            src_combo = QComboBox()
+            src_combo.addItems(DDEM_SOURCE_IDS)
+            self._table.setCellWidget(i, self._COL_SOURCEID, src_combo)
+            self._source_id_combos.append(src_combo)
+            partial_item = QTableWidgetItem()
+            partial_item.setCheckState(_unchecked)
+            partial_item.setFlags(_checkable)
+            self._table.setItem(i, self._COL_PARTIAL, partial_item)
 
         root_layout.addWidget(self._table)
 
@@ -525,21 +843,44 @@ class CODISExportDialog(QDialog):
 
     # ── Format switching ───────────────────────────────────────────────────
     def _on_format_changed(self, *_):
-        is_rapid = self._format.currentText() == FORMAT_RAPID
+        fmt = self._format.currentText()
+        is_rapid = fmt == FORMAT_RAPID
+        is_ddem = fmt == FORMAT_DDEM_09
         self._rapid_box.setVisible(is_rapid)
+        self._kit.setVisible(not is_ddem)
+        self._ddem_kit.setVisible(is_ddem)
+        self._dest_ori_lbl.setText(
+            self._t("ddemdestlab", "Destination Lab:")
+            if is_ddem else self._msg["codisdestori"]
+        )
         for col in (self._COL_UNIQUE, self._COL_FPDT, self._COL_OFFENSE):
             self._table.setColumnHidden(col, not is_rapid)
+        for col in (self._COL_CASEID, self._COL_SOURCEID, self._COL_PARTIAL):
+            self._table.setColumnHidden(col, not is_ddem)
 
-        # Specimen-category list differs between standard and Rapid CMF.
-        categories = RAPID_SPECIMEN_CATEGORIES if is_rapid else SPECIMEN_CATEGORIES
-        for combo in self._cat_combos:
-            previous = combo.currentText()
-            combo.blockSignals(True)
-            combo.clear()
-            combo.addItems(categories)
-            if previous in categories:
-                combo.setCurrentText(previous)
-            combo.blockSignals(False)
+        # Specimen-category list differs between standard, Rapid CMF and DDEM.
+        if is_ddem:
+            for combo in self._cat_combos:
+                previous = combo.currentData() or combo.currentText()
+                combo.blockSignals(True)
+                combo.clear()
+                for zh, en in DDEM_CATEGORY_ITEMS:
+                    combo.addItem(f"{zh} ({en})", zh)
+                idx = combo.findData(previous)
+                if idx >= 0:
+                    combo.setCurrentIndex(idx)
+                combo.blockSignals(False)
+        else:
+            categories = (RAPID_SPECIMEN_CATEGORIES if is_rapid
+                          else SPECIMEN_CATEGORIES)
+            for combo in self._cat_combos:
+                previous = combo.currentData() or combo.currentText()
+                combo.blockSignals(True)
+                combo.clear()
+                combo.addItems(categories)
+                if previous in categories:
+                    combo.setCurrentText(previous)
+                combo.blockSignals(False)
 
     # ── Export logic ─────────────────────────────────────────────────────────
     def _selected_rows(self):
@@ -557,13 +898,20 @@ class CODISExportDialog(QDialog):
         export_format = self._format.currentText()
         if export_format == FORMAT_RAPID:
             xml_str = self._build_rapid()
+        elif export_format == FORMAT_DDEM_09:
+            xml_str = self._build_ddem()
         else:
             xml_str = self._build_standard(export_format)
         if xml_str is None:
             return  # a validation error was already reported
 
-        fname, _ = FileDialog.getSaveFileName(
-            self, self._msg["codissave"], "", "CODIS XML (*.xml)")
+        if export_format == FORMAT_DDEM_09:
+            title = self._t("ddemsave", "Save DDEM XML")
+            file_filter = "DDEM XML (*.xml)"
+        else:
+            title = self._msg["codissave"]
+            file_filter = "CODIS XML (*.xml)"
+        fname, _ = FileDialog.getSaveFileName(self, title, "", file_filter)
         if not fname:
             return
         if not fname.lower().endswith(".xml"):
@@ -667,3 +1015,65 @@ class CODISExportDialog(QDialog):
             rows, dest_ori, source_ori, msg_creator, msg_dt, int(msg_id),
             instrument, self._batch_id.text().strip(),
             self._kit.text().strip())
+
+    def _build_ddem(self):
+        dest_lab = self._dest_ori.text().strip()
+        source_lab = self._source_lab.text().strip()
+        submit_user = self._submit_user.text().strip()
+        submit_dt = self._dt.text().strip()
+        ddem_msg = self._t(
+            "ddemvalidation",
+            "DDEM 0.9 requires Destination Lab (1-10 chars), Source Lab "
+            "(1-10 chars), Submit User ID (1-20 chars), and ISO-8601 "
+            "date/time (1900-2079).")
+        if not all([dest_lab, source_lab, submit_user, submit_dt]):
+            msgbox("", ddem_msg, 1)
+            return None
+
+        checked = self._checked_state()
+        rows = []
+        seen_ids = set()
+        for i, state in self._selected_rows():
+            spec_id = self._cell_text(i, 2)
+            if not spec_id:
+                msgbox("", self._msg["codisemptyid"], 1)
+                return None
+            loci = extract_loci(state, DDEM_LOCI_09)
+            if not loci:
+                continue
+            if spec_id in seen_ids:
+                msgbox(
+                    "",
+                    self._t("ddemdupid",
+                            "Duplicate Specimen ID: {id}").format(id=spec_id),
+                    1,
+                )
+                return None
+            seen_ids.add(spec_id)
+            cat_combo = self._cat_combos[i]
+            category = cat_combo.currentData() or cat_combo.currentText()
+            partial_item = self._table.item(i, self._COL_PARTIAL)
+            partial = (partial_item is not None
+                       and partial_item.checkState() == checked)
+            rows.append({
+                "specimen_id": spec_id,
+                "category": category,
+                "comment": "",
+                "case_id": self._cell_text(i, self._COL_CASEID)[:32],
+                "source_id": self._source_id_combos[i].currentText(),
+                "partial": partial,
+                "loci": loci,
+            })
+
+        if not rows:
+            msgbox("", self._msg["codisnorows"], 1)
+            return None
+
+        kit = self._ddem_kit.currentData() or ""
+        try:
+            return build_ddem_xml(
+                rows, dest_lab, source_lab, submit_user, submit_dt,
+                self._batch_id.text().strip(), kit)
+        except ValueError as exc:
+            msgbox("", str(exc), 1)
+            return None

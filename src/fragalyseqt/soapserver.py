@@ -89,7 +89,7 @@ def token_matches(offered, expected):
 
 def _env():
     env = Element(f'{_S}Envelope',
-                  {f'xmlns:soap': NS_SOAP, f'xmlns:fq': NS_FQ})
+                  {'xmlns:soap': NS_SOAP, 'xmlns:fq': NS_FQ})
     body = SubElement(env, f'{_S}Body')
     return env, body
 
@@ -124,14 +124,21 @@ def parse_envelope(data):
     params = {}
     for child in op_el:
         key = child.tag.split('}')[1] if '}' in child.tag else child.tag
-        # Handle nested <params> element (SetAnalysisParams)
+        # Handle nested elements (e.g. <params> in SetAnalysisParams or
+        # repeated <specimen> elements in ExportDDEM).
         if len(child):
-            params[key] = {
+            val = {
                 (c.tag.split('}')[1] if '}' in c.tag else c.tag): c.text
                 for c in child
             }
         else:
-            params[key] = child.text
+            val = child.text
+        if key in params:
+            if not isinstance(params[key], list):
+                params[key] = [params[key]]
+            params[key].append(val)
+        else:
+            params[key] = val
     return local, params, token
 
 
@@ -211,6 +218,11 @@ class _SOAPHandler(BaseHTTPRequestHandler):
             self._xml(200, handler(params))
         except IndexError:
             self._xml(500, _fault('soap:Client', 'session_id out of range'))
+        except ValueError as exc:
+            self._xml(500, _fault('soap:Client', str(exc)))
+        except KeyError as exc:
+            msg = exc.args[0] if exc.args else str(exc)
+            self._xml(500, _fault('soap:Client', str(msg)))
         except TimeoutError as exc:
             self._xml(500, _fault('soap:Server', str(exc)))
         except Exception as exc:
@@ -246,6 +258,13 @@ class _SOAPHandler(BaseHTTPRequestHandler):
                 'true' if v is True else 'false' if v is False else str(v))
         return el
 
+    @staticmethod
+    def _req(params, key):
+        val = params.get(key)
+        if val is None or (isinstance(val, str) and not val.strip()):
+            raise ValueError(f'Missing required parameter: {key}')
+        return val
+
     # ------------------------------------------------------------------
     # Read operations
     # ------------------------------------------------------------------
@@ -258,26 +277,36 @@ class _SOAPHandler(BaseHTTPRequestHandler):
 
     def _op_GetPeakTable(self, params):
         env, resp = self._resp('GetPeakTable')
-        for peak in self.bridge.get_peak_table(int(params['session_id'])):
+        sid = int(self._req(params, 'session_id'))
+        for peak in self.bridge.get_peak_table(sid):
             self._fields(resp, 'peak', peak)
         return self._str(env)
 
     def _op_GetAnalysisParams(self, params):
         env, resp = self._resp('GetAnalysisParams')
+        sid = int(self._req(params, 'session_id'))
         self._fields(resp, 'params',
-                     self.bridge.get_analysis_params(int(params['session_id'])))
+                     self.bridge.get_analysis_params(sid))
         return self._str(env)
 
     def _op_ExportCSV(self, params):
         env, resp = self._resp('ExportCSV')
+        sid = int(self._req(params, 'session_id'))
         SubElement(resp, f'{_F}csv_content').text = (
-            self.bridge.export_csv(int(params['session_id'])))
+            self.bridge.export_csv(sid))
+        return self._str(env)
+
+    def _op_ExportDDEM(self, params):
+        env, resp = self._resp('ExportDDEM')
+        SubElement(resp, f'{_F}xml_content').text = (
+            self.bridge.export_ddem(params))
         return self._str(env)
 
     def _op_GetRawSignal(self, params):
         env, resp = self._resp('GetRawSignal')
-        for v in self.bridge.get_raw_signal(int(params['session_id']),
-                                            int(params['channel'])):
+        sid = int(self._req(params, 'session_id'))
+        ch = int(self._req(params, 'channel'))
+        for v in self.bridge.get_raw_signal(sid, ch):
             SubElement(resp, f'{_F}sample').text = str(v)
         return self._str(env)
 
@@ -286,34 +315,39 @@ class _SOAPHandler(BaseHTTPRequestHandler):
     # ------------------------------------------------------------------
 
     def _op_SubmitFile(self, params):
-        sid = self.bridge.submit_file(params['file_name'],
-                                      params['content_b64'])
+        sid = self.bridge.submit_file(self._req(params, 'file_name'),
+                                      self._req(params, 'content_b64'))
         env, resp = self._resp('SubmitFile')
         SubElement(resp, f'{_F}session_id').text = str(sid)
         return self._str(env)
 
     def _op_SetAnalysisParams(self, params):
-        sid = int(params['session_id'])
-        nested = params.get('params', {})
+        sid = int(self._req(params, 'session_id'))
+        nested = params.get('params')
+        if not isinstance(nested, dict):
+            raise ValueError('Missing or invalid params block')
         ok = self.bridge.set_analysis_params(sid, nested)
         env, resp = self._resp('SetAnalysisParams')
         SubElement(resp, f'{_F}success').text = 'true' if ok else 'false'
         return self._str(env)
 
     def _op_TriggerReanalysis(self, params):
-        ok = self.bridge.trigger_reanalysis(int(params['session_id']))
+        sid = int(self._req(params, 'session_id'))
+        ok = self.bridge.trigger_reanalysis(sid)
         env, resp = self._resp('TriggerReanalysis')
         SubElement(resp, f'{_F}success').text = 'true' if ok else 'false'
         return self._str(env)
 
     def _op_TriggerBatchProcess(self, params):
-        ok = self.bridge.trigger_batch_process(int(params['session_id']))
+        sid = int(self._req(params, 'session_id'))
+        ok = self.bridge.trigger_batch_process(sid)
         env, resp = self._resp('TriggerBatchProcess')
         SubElement(resp, f'{_F}success').text = 'true' if ok else 'false'
         return self._str(env)
 
     def _op_CloseSession(self, params):
-        ok = self.bridge.close_session(int(params['session_id']))
+        sid = int(self._req(params, 'session_id'))
+        ok = self.bridge.close_session(sid)
         env, resp = self._resp('CloseSession')
         SubElement(resp, f'{_F}success').text = 'true' if ok else 'false'
         return self._str(env)
@@ -330,12 +364,12 @@ class _SOAPHandler(BaseHTTPRequestHandler):
 
     def _op_ImportPanel(self, params):
         names = self.bridge.import_panel(
-            panels_name=params.get('panels_file_name', 'panel.txt'),
-            panels_b64=params.get('panels_content_b64', ''),
-            bins_name=params.get('bins_file_name', '') or '',
-            bins_b64=params.get('bins_content_b64', '') or '',
-            stutter_name=params.get('stutter_file_name', '') or '',
-            stutter_b64=params.get('stutter_content_b64', '') or '',
+            panels_name=params.get('panels_file_name') or 'panel.txt',
+            panels_b64=self._req(params, 'panels_content_b64'),
+            bins_name=params.get('bins_file_name') or '',
+            bins_b64=params.get('bins_content_b64') or '',
+            stutter_name=params.get('stutter_file_name') or '',
+            stutter_b64=params.get('stutter_content_b64') or '',
         )
         env, resp = self._resp('ImportPanel')
         for name in names:
@@ -347,7 +381,7 @@ class _SOAPHandler(BaseHTTPRequestHandler):
     # ------------------------------------------------------------------
 
     def _op_SaveSession(self, params):
-        sid = self.bridge.save_session(params.get('name', ''))
+        sid = self.bridge.save_session(self._req(params, 'name'))
         env, resp = self._resp('SaveSession')
         SubElement(resp, f'{_F}session_id').text = str(sid)
         return self._str(env)
@@ -364,15 +398,16 @@ class _SOAPHandler(BaseHTTPRequestHandler):
         return self._str(env)
 
     def _op_OpenSession(self, params):
-        result = self.bridge.open_session(int(params['session_id']))
+        result = self.bridge.open_session(int(self._req(params, 'session_id')))
         env, resp = self._resp('OpenSession')
         SubElement(resp, f'{_F}success').text = 'true'
-        SubElement(resp, f'{_F}readonly').text = 'true' if result['readonly'] else 'false'
+        SubElement(resp, f'{_F}readonly').text = (
+            'true' if result['readonly'] else 'false')
         SubElement(resp, f'{_F}tabs').text = str(result['tabs'])
         return self._str(env)
 
     def _op_DeleteSession(self, params):
-        ok = self.bridge.delete_session(int(params['session_id']))
+        ok = self.bridge.delete_session(int(self._req(params, 'session_id')))
         env, resp = self._resp('DeleteSession')
         SubElement(resp, f'{_F}success').text = 'true' if ok else 'false'
         return self._str(env)
@@ -383,9 +418,9 @@ class _SOAPHandler(BaseHTTPRequestHandler):
 
     def _op_ImportFreqTable(self, params):
         name = self.bridge.import_freq_table(
-            params.get('file_name', 'table.csv'),
-            params.get('content_b64', ''),
-            params.get('table_name', ''),
+            params.get('file_name') or 'table.csv',
+            self._req(params, 'content_b64'),
+            params.get('table_name') or '',
         )
         env, resp = self._resp('ImportFreqTable')
         SubElement(resp, f'{_F}table_name').text = name
@@ -397,16 +432,18 @@ class _SOAPHandler(BaseHTTPRequestHandler):
             SubElement(resp, f'{_F}table_name').text = name
         return self._str(env)
 
-    def _op_ListRefProfiles(self, _params):
+    def _op_ListRefProfiles(self, params):
         env, resp = self._resp('ListRefProfiles')
-        for p in self.bridge.list_ref_profiles():
+        database = (params or {}).get('database') or ''
+        for p in self.bridge.list_ref_profiles(database):
             self._fields(resp, 'profile', p)
         return self._str(env)
 
     def _op_ImportRefProfile(self, params):
-        xml_b64 = params.get('xml_b64', '')
-        role = params.get('role', '') or ''
-        ids = self.bridge.import_ref_profile(xml_b64, role)
+        xml_b64 = self._req(params, 'xml_b64')
+        database = params.get('database') or ''
+        role = params.get('role') or ''
+        ids = self.bridge.import_ref_profile(xml_b64, database, role)
         env, resp = self._resp('ImportRefProfile')
         for pid in ids:
             SubElement(resp, f'{_F}profile_id').text = str(pid)
@@ -427,13 +464,15 @@ class _SOAPHandler(BaseHTTPRequestHandler):
     def _op_CompareIdentity(self, params):
         result = self.bridge.compare_identity(params)
         env, resp = self._resp('CompareIdentity')
-        self._comparison_result_to_xml(resp, result)
+        res_el = SubElement(resp, f'{_F}result')
+        self._comparison_result_to_xml(res_el, result)
         return self._str(env)
 
     def _op_CompareKinship(self, params):
         result = self.bridge.compare_kinship(params)
         env, resp = self._resp('CompareKinship')
-        self._comparison_result_to_xml(resp, result)
+        res_el = SubElement(resp, f'{_F}result')
+        self._comparison_result_to_xml(res_el, result)
         return self._str(env)
 
     def _op_StoreRefProfile(self, params):
@@ -454,29 +493,37 @@ class _SOAPHandler(BaseHTTPRequestHandler):
             SubElement(match_el, f'{_F}common').text = str(r['common'])
             status = 'exact' if r['matched'] == r['common'] else 'partial'
             SubElement(match_el, f'{_F}status').text = status
+            if r.get('database'):
+                SubElement(match_el, f'{_F}database').text = r['database']
         return self._str(env)
 
     def _op_GetRefProfile(self, params):
-        data = self.bridge.get_ref_profile(int(params['profile_id']))
+        pid = int(self._req(params, 'profile_id'))
+        database = params.get('database') or ''
+        data = self.bridge.get_ref_profile(pid, database)
         env, resp = self._resp('GetRefProfile')
+        prof_el = SubElement(resp, f'{_F}profile')
         for k in ('id', 'name', 'role', 'notes', 'created_at'):
-            SubElement(resp, f'{_F}{k}').text = str(data[k])
+            SubElement(prof_el, f'{_F}{k}').text = str(data[k])
         for call in data['calls']:
-            call_el = SubElement(resp, f'{_F}allele_call')
+            call_el = SubElement(prof_el, f'{_F}allele_call')
             SubElement(call_el, f'{_F}marker').text = call['marker']
             SubElement(call_el, f'{_F}allele1').text = call['allele1']
             SubElement(call_el, f'{_F}allele2').text = call['allele2']
         return self._str(env)
 
     def _op_UpdateRefProfile(self, params):
-        profile_id = int(params.pop('profile_id'))
-        new_id = self.bridge.update_ref_profile(profile_id, params)
+        profile_id = int(self._req(params, 'profile_id'))
+        database = params.get('database') or ''
+        new_id = self.bridge.update_ref_profile(profile_id, params, database)
         env, resp = self._resp('UpdateRefProfile')
         SubElement(resp, f'{_F}new_profile_id').text = str(new_id)
         return self._str(env)
 
     def _op_DeleteRefProfile(self, params):
-        ok = self.bridge.delete_ref_profile(int(params['profile_id']))
+        pid = int(self._req(params, 'profile_id'))
+        database = params.get('database') or ''
+        ok = self.bridge.delete_ref_profile(pid, database)
         env, resp = self._resp('DeleteRefProfile')
         SubElement(resp, f'{_F}success').text = 'true' if ok else 'false'
         return self._str(env)

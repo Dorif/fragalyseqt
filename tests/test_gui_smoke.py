@@ -147,7 +147,8 @@ def test_batch_propagates_sizing_without_a_panel(main_window):
 
 def test_batch_propagates_settings_to_every_tab(main_window):
     # A batch run must not stop at the first non-current tab, and must copy
-    # the detection parameters (not just sizing) onto all of them.
+    # all analysis parameters (peak detection, peak window, allele/homozygote
+    # height thresholds, baseline correction, sizing) onto all of them.
     src_idx = main_window._load_file(_SAMPLE_HID)
     main_window._load_file(_SAMPLE_HID_2)
     main_window._load_file(_SAMPLE_HID_3)
@@ -156,6 +157,9 @@ def test_batch_propagates_settings_to_every_tab(main_window):
     source = main_window.file_states[src_idx]
     main_window.file_tab.setCurrentIndex(src_idx)
     source.getheight.setValue(300)
+    source.getpkwlen.setValue(101)
+    source.allele_min_height.setValue(5000)
+    source.homo_min_height.setValue(6000)
     source.bcd.setChecked(True)
     source.do_BCD = True
 
@@ -165,8 +169,74 @@ def test_batch_propagates_settings_to_every_tab(main_window):
         if i == src_idx:
             continue
         assert state.getheight.value() == 300
+        assert state.getpkwlen.value() == 101
+        assert state.allele_min_height.value() == 5000
+        assert state.homo_min_height.value() == 6000
         assert state.do_BCD is True
         assert state.table_widget.rowCount() == len(state.peakpositions)
+
+
+def test_batch_allele_min_height_filters_target_tabs(main_window):
+    # Regression: raising allele_min_height on the source tab and running
+    # batch processing must suppress sub-threshold allele calls on every
+    # other tab as well, not only on the active tab.
+    src_idx = main_window._load_file(_SAMPLE_HID)
+    other_idx = main_window._load_file(_SAMPLE_HID_2)
+    source = main_window.file_states[src_idx]
+    other = main_window.file_states[other_idx]
+    main_window.file_tab.setCurrentIndex(src_idx)
+
+    # Size the other tab first to pick a real blue-channel peak height/size.
+    other.sizecall.setChecked(True)
+    main_window.reanalyse(other)
+    blue_peaks = [
+        (float(sz), float(ht))
+        for ch, sz, ht in zip(
+            other.peakchannels, other.peaksizes, other.peakheights)
+        if int(ch) == 1 and sz > 50
+    ]
+    assert blue_peaks
+    target_sz, target_ht = min(blue_peaks, key=lambda pair: pair[1])
+    high_threshold = int(target_ht) + 500
+
+    # Attach a minimal self-contained panel covering that peak on both tabs.
+    panel_name = "_TestBatchAlleleThresholdPanel"
+    panel_def = {
+        "M1": {
+            "dye": "blue",
+            "min_size": target_sz - 10.0,
+            "max_size": target_sz + 10.0,
+            "stutter": {"minus": None, "plus": None},
+            "alleles": [
+                {
+                    "label": "10",
+                    "size": target_sz,
+                    "left_bin": 1.0,
+                    "right_bin": 1.0,
+                    "virtual": False,
+                },
+            ],
+        },
+    }
+    for st in (source, other):
+        st.panel_data = dict(st.panel_data or {})
+        st.panel_data[panel_name] = panel_def
+        st.panel_combo.blockSignals(True)
+        st.panel_combo.addItem(panel_name)
+        st.panel_combo.blockSignals(False)
+
+    # Low threshold: the peak gets the "M1:10" allele label on the other tab.
+    source.panel_combo.setCurrentText(panel_name)
+    source.allele_min_height.setValue(max(1, int(target_ht) - 50))
+    source.homo_min_height.setValue(0)
+    main_window.process_whole_batch()
+    assert "M1:10" in other.peakalleles
+
+    # High threshold: batch copies allele_min_height and suppresses the call.
+    source.allele_min_height.setValue(high_threshold)
+    main_window.process_whole_batch()
+    assert other.allele_min_height.value() == high_threshold
+    assert "M1:10" not in other.peakalleles
 
 
 def test_batch_reports_failures_once_and_keeps_going(main_window, monkeypatch):

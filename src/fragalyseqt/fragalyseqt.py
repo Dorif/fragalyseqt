@@ -2230,11 +2230,14 @@ class Ui_MainWindow(object):
             'width': source.getwidth.value(),
             'prominence': source.getprominence.value(),
             'halfwin': source.gethalfwin.value(),
+            'pkwlen': source.getpkwlen.value(),
             'bcd': source.bcd.isChecked(),
             'ils': source.ILS.currentText(),
             'sm': source.SM.currentText(),
             'sizecall': want_sizing,
             'panel': source.panel_combo.currentText(),
+            'allele_min_height': source.allele_min_height.value(),
+            'homo_min_height': source.homo_min_height.value(),
             'channels': list(source.show_channels),
         }
         current_idx = self.file_tab.currentIndex()
@@ -2265,7 +2268,8 @@ class Ui_MainWindow(object):
         # firing each widget's own reanalyse() slot; the caller runs a
         # single reanalyse() afterwards.
         widgets = (t.getheight, t.getwidth, t.getprominence, t.gethalfwin,
-                   t.bcd, t.ILS, t.SM, t.sizecall, t.panel_combo)
+                   t.getpkwlen, t.bcd, t.ILS, t.SM, t.sizecall, t.panel_combo,
+                   t.allele_min_height, t.homo_min_height)
         for w in widgets:
             w.blockSignals(True)
         for cb in t.hidech:
@@ -2275,12 +2279,15 @@ class Ui_MainWindow(object):
             t.getwidth.setValue(params['width'])
             t.getprominence.setValue(params['prominence'])
             t.gethalfwin.setValue(params['halfwin'])
+            t.getpkwlen.setValue(params['pkwlen'])
             t.bcd.setChecked(params['bcd'])
             t.do_BCD = params['bcd']
             t.ILS.setCurrentText(params['ils'])
             t.SM.setCurrentText(params['sm'])
             t.sizecall.setChecked(params['sizecall'])
             t.panel_combo.setCurrentText(params['panel'])
+            t.allele_min_height.setValue(params['allele_min_height'])
+            t.homo_min_height.setValue(params['homo_min_height'])
             for ch_idx, cb in enumerate(t.hidech):
                 if ch_idx >= len(params['channels']):
                     break
