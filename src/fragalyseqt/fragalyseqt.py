@@ -25,6 +25,10 @@ from .database import (DatabaseBackend, RefProfileBackend, open_backend,
                        DEFAULT_PEAK_WINDOW)
 from .session_dialog import (SaveSessionDialog, OpenSessionDialog,
                              VerificationDialog)
+from .analysisprofiles import (DEFAULT_ANALYSIS_PARAMS, DEFAULT_PROFILE_NAME,
+                               normalize_analysis_params, params_from_row,
+                               save_analysis_profile)
+from .analysisprofile_dialog import SaveAnalysisProfileDialog
 from .codisexport import CODISExportDialog
 from .comparisondialog import ComparisonDialog
 from .freqtablemanager import FreqTableManagerDialog
@@ -53,7 +57,7 @@ from pyqtgraph.Qt.QtWidgets import (QCheckBox, QWidget, QPushButton, QLabel,
                                     QVBoxLayout, QHBoxLayout, QGridLayout,
                                     QSizePolicy, QStackedWidget, QScrollBar,
                                     QDialog, QFormLayout, QLineEdit,
-                                    QDialogButtonBox)
+                                    QDialogButtonBox, QComboBox, QFrame)
 from . import fillhid
 from xml.etree.ElementTree import Element, SubElement
 from .safexml import parse as xmlparse
@@ -270,6 +274,8 @@ class FileState:
         # Per-tab widget references (set by _create_tab_content)
         self.plot_widget = None
         self.table_widget = None
+        self.profile_combo = None
+        self.save_profile_btn = None
         self.getheight = None
         self.getwidth = None
         self.getprominence = None
@@ -445,8 +451,12 @@ class Ui_MainWindow(object):
 
         try:
             expanding_policy = QSizePolicy.Expanding
+            preferred_policy = QSizePolicy.Preferred
+            fixed_policy = QSizePolicy.Fixed
         except AttributeError:
             expanding_policy = QSizePolicy.Policy.Expanding
+            preferred_policy = QSizePolicy.Policy.Preferred
+            fixed_policy = QSizePolicy.Policy.Fixed
 
         plot = PlotWidget()
         plot.setBackground('#cacaca')
@@ -513,14 +523,60 @@ class Ui_MainWindow(object):
         # Right side: controls panel
         controls_widget = QWidget()
         controls_layout = QGridLayout(controls_widget)
-        controls_layout.setContentsMargins(0, 0, 0, 0)
+        controls_layout.setContentsMargins(4, 2, 4, 4)
         controls_layout.setHorizontalSpacing(6)
         controls_layout.setVerticalSpacing(6)
 
-        getheightlabel = QLabel()
-        getheightlabel.setText(ifacemsg["minph"])
-        getheightlabel.setStyleSheet(''' font-size: 10pt; ''')
-        controls_layout.addWidget(getheightlabel, 0, 0)
+        def _make_label(text):
+            lbl = QLabel(text)
+            lbl.setStyleSheet(''' font-size: 10pt; ''')
+            lbl.setSizePolicy(preferred_policy, fixed_policy)
+            return lbl
+
+        def _make_separator():
+            line = QFrame()
+            try:
+                line.setFrameShape(QFrame.HLine)
+                line.setFrameShadow(QFrame.Sunken)
+            except AttributeError:
+                line.setFrameShape(QFrame.Shape.HLine)
+                line.setFrameShadow(QFrame.Shadow.Sunken)
+            line.setSizePolicy(expanding_policy, fixed_policy)
+            return line
+
+        row = 0
+        profile_label = _make_label(
+            ifacemsg.get('analysis_profile_label', 'Settings profile:'))
+        controls_layout.addWidget(profile_label, row, 0, 1, 2)
+        row += 1
+
+        profile_combo = QComboBox()
+        profile_combo.setStyleSheet(''' font-size: 10pt; ''')
+        self._populate_profile_combo(
+            profile_combo, selected_name=DEFAULT_PROFILE_NAME)
+
+        def _on_profile_changed(_idx, _s=state):
+            self._on_analysis_profile_selected(_s)
+
+        profile_combo.currentIndexChanged.connect(_on_profile_changed)
+        controls_layout.addWidget(profile_combo, row, 0)
+
+        save_profile_btn = QPushButton(
+            ifacemsg.get('analysis_profile_save', 'Save...'))
+        save_profile_btn.setStyleSheet(''' font-size: 10pt; ''')
+
+        def _on_save_profile(_checked=False, _s=state):
+            self._save_analysis_profile(_s)
+
+        save_profile_btn.clicked.connect(_on_save_profile)
+        controls_layout.addWidget(save_profile_btn, row, 1)
+        row += 1
+
+        controls_layout.addWidget(_make_separator(), row, 0, 1, 2)
+        row += 1
+
+        getheightlabel = _make_label(ifacemsg["minph"])
+        controls_layout.addWidget(getheightlabel, row, 0)
 
         getheight = SpinBox(minStep=1, dec=True)
         getheight.setRange(1, 64000)
@@ -528,12 +584,11 @@ class Ui_MainWindow(object):
         getheight.setMinimumHeight(20)
         getheight.setStyleSheet(''' font-size: 8pt; ''')
         getheight.valueChanged.connect(self.reanalyse)
-        controls_layout.addWidget(getheight, 0, 1)
+        controls_layout.addWidget(getheight, row, 1)
+        row += 1
 
-        getwidthlabel = QLabel()
-        getwidthlabel.setText(ifacemsg["minpw"])
-        getwidthlabel.setStyleSheet(''' font-size: 10pt; ''')
-        controls_layout.addWidget(getwidthlabel, 1, 0)
+        getwidthlabel = _make_label(ifacemsg["minpw"])
+        controls_layout.addWidget(getwidthlabel, row, 0)
 
         getwidth = SpinBox(dec=True)
         getwidth.setRange(1, 16000)
@@ -541,12 +596,11 @@ class Ui_MainWindow(object):
         getwidth.setMinimumHeight(20)
         getwidth.setStyleSheet(''' font-size: 8pt; ''')
         getwidth.valueChanged.connect(self.reanalyse)
-        controls_layout.addWidget(getwidth, 1, 1)
+        controls_layout.addWidget(getwidth, row, 1)
+        row += 1
 
-        getprominencelabel = QLabel()
-        getprominencelabel.setText(ifacemsg["minpp"])
-        getprominencelabel.setStyleSheet(''' font-size: 10pt; ''')
-        controls_layout.addWidget(getprominencelabel, 2, 0)
+        getprominencelabel = _make_label(ifacemsg["minpp"])
+        controls_layout.addWidget(getprominencelabel, row, 0)
 
         getprominence = SpinBox(minStep=1, dec=True)
         getprominence.setRange(1, 64000)
@@ -554,12 +608,11 @@ class Ui_MainWindow(object):
         getprominence.setMinimumHeight(20)
         getprominence.setStyleSheet(''' font-size: 8pt; ''')
         getprominence.valueChanged.connect(self.reanalyse)
-        controls_layout.addWidget(getprominence, 2, 1)
+        controls_layout.addWidget(getprominence, row, 1)
+        row += 1
 
-        gethalfwinlabel = QLabel()
-        gethalfwinlabel.setText(ifacemsg["minww"])
-        gethalfwinlabel.setStyleSheet(''' font-size: 10pt; ''')
-        controls_layout.addWidget(gethalfwinlabel, 3, 0)
+        gethalfwinlabel = _make_label(ifacemsg["minww"])
+        controls_layout.addWidget(gethalfwinlabel, row, 0)
 
         gethalfwin = SpinBox(minStep=1, dec=True)
         gethalfwin.setRange(1, 1000)
@@ -567,12 +620,11 @@ class Ui_MainWindow(object):
         gethalfwin.setMinimumHeight(20)
         gethalfwin.setStyleSheet(''' font-size: 8pt; ''')
         gethalfwin.valueChanged.connect(self.reanalyse)
-        controls_layout.addWidget(gethalfwin, 3, 1)
+        controls_layout.addWidget(gethalfwin, row, 1)
+        row += 1
 
-        getpkwlenlabel = QLabel()
-        getpkwlenlabel.setText(ifacemsg["minpkwl"])
-        getpkwlenlabel.setStyleSheet(''' font-size: 10pt; ''')
-        controls_layout.addWidget(getpkwlenlabel, 4, 0)
+        getpkwlenlabel = _make_label(ifacemsg["minpkwl"])
+        controls_layout.addWidget(getpkwlenlabel, row, 0)
 
         getpkwlen = SpinBox(minStep=1, dec=True)
         getpkwlen.setRange(1, 4000)
@@ -580,7 +632,11 @@ class Ui_MainWindow(object):
         getpkwlen.setMinimumHeight(20)
         getpkwlen.setStyleSheet(''' font-size: 8pt; ''')
         getpkwlen.valueChanged.connect(self.reanalyse)
-        controls_layout.addWidget(getpkwlen, 4, 1)
+        controls_layout.addWidget(getpkwlen, row, 1)
+        row += 1
+
+        controls_layout.addWidget(_make_separator(), row, 0, 1, 2)
+        row += 1
 
         hidech = []
         i = 0
@@ -590,20 +646,26 @@ class Ui_MainWindow(object):
             cb.setStyleSheet(''' font-size: 10pt; ''')
             cb.toggled.connect(self.hide_ch)
             cb.number = i
-            controls_layout.addWidget(cb, 5 + (i // 2), i % 2)
+            controls_layout.addWidget(cb, row + (i // 2), i % 2)
             hidech.append(cb)
             i += 1
+        row += 4
 
         bcd = QCheckBox()
         bcd.setText(ifacemsg["bcd"])
         bcd.toggled.connect(self.setbcd)
         bcd.setStyleSheet(''' font-size: 10pt; ''')
-        controls_layout.addWidget(bcd, 9, 0, 1, 2)
+        controls_layout.addWidget(bcd, row, 0, 1, 2)
+        row += 1
+
+        controls_layout.addWidget(_make_separator(), row, 0, 1, 2)
+        row += 1
 
         ILS_combo = ComboBox()
         ILS_combo.setItems(list(size_standards.keys()))
         ILS_combo.setStyleSheet(''' font-size: 10pt; ''')
-        controls_layout.addWidget(ILS_combo, 10, 0, 1, 2)
+        controls_layout.addWidget(ILS_combo, row, 0, 1, 2)
+        row += 1
 
         SM_combo = ComboBox()
         SM_combo.setItems(["Local Southern", "Global Southern",
@@ -614,14 +676,15 @@ class Ui_MainWindow(object):
                            "LSQ weighted 5th degree spline sizing",
                            "LSQ 2nd order", "LSQ 3rd order", "LSQ 5th order"])
         SM_combo.setStyleSheet(''' font-size: 10pt; ''')
-        controls_layout.addWidget(SM_combo, 11, 0)
+        controls_layout.addWidget(SM_combo, row, 0)
 
         sizecall = QPushButton()
         sizecall.setCheckable(True)
         sizecall.setText("SizeCall")
         sizecall.setStyleSheet(''' font-size: 10pt; ''')
         sizecall.clicked.connect(self.reanalyse)
-        controls_layout.addWidget(sizecall, 11, 1)
+        controls_layout.addWidget(sizecall, row, 1)
+        row += 1
 
         panel_combo = ComboBox()
         _library = load_panel_library(_PANEL_LIBRARY)
@@ -630,12 +693,11 @@ class Ui_MainWindow(object):
         state.panel_data = _library
         panel_combo.setStyleSheet(''' font-size: 10pt; ''')
         panel_combo.currentIndexChanged.connect(self.reanalyse)
-        controls_layout.addWidget(panel_combo, 12, 0, 1, 2)
+        controls_layout.addWidget(panel_combo, row, 0, 1, 2)
+        row += 1
 
-        allele_min_height_label = QLabel()
-        allele_min_height_label.setText(ifacemsg["minah"])
-        allele_min_height_label.setStyleSheet(''' font-size: 10pt; ''')
-        controls_layout.addWidget(allele_min_height_label, 13, 0)
+        allele_min_height_label = _make_label(ifacemsg["minah"])
+        controls_layout.addWidget(allele_min_height_label, row, 0)
 
         allele_min_height = SpinBox(minStep=1, dec=True)
         allele_min_height.setRange(1, 64000)
@@ -643,12 +705,11 @@ class Ui_MainWindow(object):
         allele_min_height.setMinimumHeight(20)
         allele_min_height.setStyleSheet(''' font-size: 8pt; ''')
         allele_min_height.valueChanged.connect(self.reanalyse)
-        controls_layout.addWidget(allele_min_height, 13, 1)
+        controls_layout.addWidget(allele_min_height, row, 1)
+        row += 1
 
-        homo_min_height_label = QLabel()
-        homo_min_height_label.setText(ifacemsg["minah_homo"])
-        homo_min_height_label.setStyleSheet(''' font-size: 10pt; ''')
-        controls_layout.addWidget(homo_min_height_label, 14, 0)
+        homo_min_height_label = _make_label(ifacemsg["minah_homo"])
+        controls_layout.addWidget(homo_min_height_label, row, 0)
 
         homo_min_height = SpinBox(minStep=1, dec=True)
         homo_min_height.setRange(0, 64000)
@@ -656,11 +717,15 @@ class Ui_MainWindow(object):
         homo_min_height.setMinimumHeight(20)
         homo_min_height.setStyleSheet(''' font-size: 8pt; ''')
         homo_min_height.valueChanged.connect(self.reanalyse)
-        controls_layout.addWidget(homo_min_height, 14, 1)
+        controls_layout.addWidget(homo_min_height, row, 1)
+        row += 1
 
-        split_view_label = QLabel(ifacemsg.get('splitview', 'Split channels'))
-        split_view_label.setStyleSheet('font-size: 10pt;')
-        controls_layout.addWidget(split_view_label, 15, 0)
+        controls_layout.addWidget(_make_separator(), row, 0, 1, 2)
+        row += 1
+
+        split_view_label = _make_label(
+            ifacemsg.get('splitview', 'Split channels'))
+        controls_layout.addWidget(split_view_label, row, 0)
 
         split_view_btn = _ToggleSwitch()
         split_view_btn.setChecked(self._split_view)
@@ -669,12 +734,12 @@ class Ui_MainWindow(object):
             _self._set_split_view(checked, source_btn=_btn)
 
         split_view_btn.toggled.connect(_on_split_toggle)
-        controls_layout.addWidget(split_view_btn, 15, 1)
+        controls_layout.addWidget(split_view_btn, row, 1)
+        row += 1
 
-        allele_labels_label = QLabel(
+        allele_labels_label = _make_label(
             ifacemsg.get('allelelabels', 'Show alleles'))
-        allele_labels_label.setStyleSheet('font-size: 10pt;')
-        controls_layout.addWidget(allele_labels_label, 16, 0)
+        controls_layout.addWidget(allele_labels_label, row, 0)
 
         allele_labels_btn = _ToggleSwitch()
         allele_labels_btn.setChecked(self._show_alleles)
@@ -684,12 +749,21 @@ class Ui_MainWindow(object):
             _self._set_allele_labels(checked, source_btn=_btn)
 
         allele_labels_btn.toggled.connect(_on_allele_labels_toggle)
-        controls_layout.addWidget(allele_labels_btn, 16, 1)
+        controls_layout.addWidget(allele_labels_btn, row, 1)
+        row += 1
+
+        controls_layout.addWidget(_make_separator(), row, 0, 1, 2)
+        row += 1
 
         batch_btn = QPushButton(ifacemsg['processbatch'])
         batch_btn.setStyleSheet(''' font-size: 10pt; ''')
         batch_btn.clicked.connect(self.process_whole_batch)
-        controls_layout.addWidget(batch_btn, 17, 0, 1, 2)
+        controls_layout.addWidget(batch_btn, row, 0, 1, 2)
+        row += 1
+
+        # Absorb leftover vertical space at the bottom so labels and controls
+        # keep their natural height regardless of window height.
+        controls_layout.setRowStretch(row, 1)
 
         state.batch_btn = batch_btn
 
@@ -717,6 +791,8 @@ class Ui_MainWindow(object):
         # Store widget references in the state object
         state.plot_widget = plot
         state.table_widget = table
+        state.profile_combo = profile_combo
+        state.save_profile_btn = save_profile_btn
         state.getheight = getheight
         state.getwidth = getwidth
         state.getprominence = getprominence
@@ -1214,11 +1290,208 @@ class Ui_MainWindow(object):
 
     def _disable_tab_controls(self, s: 'FileState'):
         # Grey out all analysis controls for a read-only tab.
-        for w in ([s.getheight, s.getwidth, s.getprominence, s.gethalfwin,
+        for w in ([s.profile_combo, s.save_profile_btn,
+                   s.getheight, s.getwidth, s.getprominence, s.gethalfwin,
                    s.getpkwlen, s.bcd, s.ILS, s.SM, s.sizecall, s.panel_combo,
+                   s.allele_min_height, s.homo_min_height,
                    s.batch_btn] + s.hidech):
             if w is not None:
                 w.setEnabled(False)
+
+    # ------------------------------------------------------------------
+    # Named analysis-settings profiles
+    # ------------------------------------------------------------------
+
+    def _populate_profile_combo(self, combo, selected_name=None):
+        rows = self._get_db().get_analysis_profile_list()
+        default_label = ifacemsg.get(
+            'analysis_profile_default', DEFAULT_PROFILE_NAME)
+        combo.blockSignals(True)
+        try:
+            combo.clear()
+            combo.addItem(default_label, DEFAULT_PROFILE_NAME)
+            for row in rows:
+                combo.addItem(row['name'], row['name'])
+            target = selected_name or DEFAULT_PROFILE_NAME
+            idx = combo.findData(target)
+            if idx < 0 and isinstance(target, str):
+                cf = target.casefold()
+                for i in range(combo.count()):
+                    data = combo.itemData(i)
+                    if isinstance(data, str) and data.casefold() == cf:
+                        idx = i
+                        break
+            combo.setCurrentIndex(idx if idx >= 0 else 0)
+        finally:
+            combo.blockSignals(False)
+
+    def _refresh_analysis_profile_combos(self, active_state=None,
+                                         active_name=None):
+        for s in self.file_states:
+            if s.profile_combo is None:
+                continue
+            if s is active_state and active_name is not None:
+                target = active_name
+            else:
+                target = s.profile_combo.currentData()
+            self._populate_profile_combo(s.profile_combo, selected_name=target)
+
+    def _collect_analysis_profile_params(self, state) -> dict:
+        no_panel = ifacemsg['nopanel']
+        panel_name = state.panel_combo.currentText()
+        if panel_name == no_panel:
+            panel_name = ''
+        return {
+            'min_height': int(round(state.getheight.value())),
+            'min_width': int(round(state.getwidth.value())),
+            'min_prominence': int(round(state.getprominence.value())),
+            'halfwindow_width': int(round(state.gethalfwin.value())),
+            'peak_window': int(round(state.getpkwlen.value())),
+            'baseline_correction': bool(state.bcd.isChecked()),
+            'size_standard': state.ILS.currentText(),
+            'sizing_method': state.SM.currentText(),
+            'panel': panel_name,
+            'allele_min_height': int(round(state.allele_min_height.value())),
+            'homo_min_height': int(round(state.homo_min_height.value())),
+            'size_call': bool(
+                state.sizecall.isChecked() or len(state.peaksizes) > 0),
+        }
+
+    def _apply_analysis_profile_to_state(self, state, params,
+                                         profile_name=None,
+                                         strict: bool = False):
+        if state is None or state.readonly:
+            return
+        no_panel = ifacemsg['nopanel']
+        raw_params = dict(params)
+        if raw_params.get('panel') == no_panel:
+            raw_params['panel'] = ''
+        norm = normalize_analysis_params(raw_params)
+        panel_display = norm['panel'] or no_panel
+
+        combo_updates = []
+        missing = []
+        for widget, key, val in (
+            (state.ILS, 'size_standard', norm['size_standard']),
+            (state.SM, 'sizing_method', norm['sizing_method']),
+            (state.panel_combo, 'panel', panel_display),
+        ):
+            if widget.findText(val) >= 0:
+                combo_updates.append((widget, val))
+            elif strict:
+                raise ValueError(f'Unknown {key}: {val!r}')
+            else:
+                missing.append(f'{key}={val}')
+
+        widgets = (
+            state.getheight, state.getwidth, state.getprominence,
+            state.gethalfwin, state.getpkwlen, state.bcd, state.ILS, state.SM,
+            state.sizecall, state.panel_combo, state.allele_min_height,
+            state.homo_min_height,
+        )
+        for w in widgets:
+            w.blockSignals(True)
+        try:
+            state.getheight.setValue(norm['min_height'])
+            state.getwidth.setValue(norm['min_width'])
+            state.getprominence.setValue(norm['min_prominence'])
+            state.gethalfwin.setValue(norm['halfwindow_width'])
+            state.getpkwlen.setValue(norm['peak_window'])
+            state.bcd.setChecked(norm['baseline_correction'])
+            state.do_BCD = norm['baseline_correction']
+            for widget, val in combo_updates:
+                widget.setCurrentText(val)
+            state.allele_min_height.setValue(norm['allele_min_height'])
+            state.homo_min_height.setValue(norm['homo_min_height'])
+            state.sizecall.setChecked(norm['size_call'])
+        finally:
+            for w in widgets:
+                w.blockSignals(False)
+
+        if profile_name is not None and state.profile_combo is not None:
+            self._populate_profile_combo(
+                state.profile_combo, selected_name=profile_name)
+
+        if state.abif_raw is not None:
+            self.reanalyse(state)
+
+        if missing:
+            msgbox(
+                '',
+                ifacemsg.get(
+                    'analysis_profile_missing_items',
+                    'Some items referenced by this profile are unavailable: '
+                    '{items}.',
+                ).format(items=', '.join(missing)),
+                1,
+            )
+
+    def _on_analysis_profile_selected(self, state):
+        if state is None or state.readonly or state.profile_combo is None:
+            return
+        selected = state.profile_combo.currentData()
+        if not selected or selected == DEFAULT_PROFILE_NAME:
+            self._apply_analysis_profile_to_state(
+                state,
+                DEFAULT_ANALYSIS_PARAMS,
+                profile_name=DEFAULT_PROFILE_NAME,
+                strict=False,
+            )
+            return
+        row = self._get_db().find_analysis_profile_by_name(selected)
+        if row is None:
+            self._populate_profile_combo(
+                state.profile_combo, selected_name=DEFAULT_PROFILE_NAME)
+            return
+        self._apply_analysis_profile_to_state(
+            state,
+            params_from_row(row),
+            profile_name=row['name'],
+            strict=False,
+        )
+
+    def _save_analysis_profile(self, state=None):
+        import getpass
+        s = state if state is not None else self._state
+        if s is None or s.readonly:
+            return
+        db = self._get_db()
+        existing_names = [
+            row['name'] for row in db.get_analysis_profile_list()
+        ]
+        current_sel = (
+            s.profile_combo.currentData()
+            if s.profile_combo is not None else DEFAULT_PROFILE_NAME
+        )
+        initial_name = (
+            '' if not current_sel or current_sel == DEFAULT_PROFILE_NAME
+            else current_sel
+        )
+        dlg = SaveAnalysisProfileDialog(
+            existing_names=existing_names,
+            ifacemsg=ifacemsg,
+            initial_name=initial_name,
+            parent=self,
+        )
+        if not dlg.exec():
+            return
+        params = self._collect_analysis_profile_params(s)
+        res = save_analysis_profile(
+            db,
+            dlg.selected_name,
+            params,
+            created_by=getpass.getuser(),
+            overwrite=dlg.overwrite_confirmed,
+        )
+        self._refresh_analysis_profile_combos(
+            active_state=s, active_name=res['name'])
+        msgbox(
+            ifacemsg.get('analysis_profile_save_title',
+                         'Save Analysis Settings'),
+            ifacemsg.get('analysis_profile_saved',
+                         'Analysis settings profile saved.'),
+            0,
+        )
 
     def _soap_settings(self):
         settings = load_soap_settings()

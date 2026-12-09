@@ -105,6 +105,28 @@ def localizefq(iface):
         iface['savecsv'] = "Save CSV"
         iface['bcd'] = "Baseline correction and denoising."
         iface['processbatch'] = "Process whole batch"
+        iface['analysis_profile_label'] = "Settings profile:"
+        iface['analysis_profile_default'] = "Default"
+        iface['analysis_profile_save'] = "Save..."
+        iface['analysis_profile_save_title'] = "Save Analysis Settings"
+        iface['analysis_profile_name_label'] = "Profile name:"
+        iface['analysis_profile_exists_title'] = "Profile Already Exists"
+        iface['analysis_profile_exists_msg'] = (
+            "A settings profile named \"{name}\" already exists.\n"
+            "Overwrite it (a new version will be appended to history) "
+            "or choose a different name?"
+        )
+        iface['analysis_profile_overwrite'] = "Overwrite"
+        iface['analysis_profile_rename'] = "Rename"
+        iface['analysis_profile_reserved'] = (
+            "The built-in Default profile cannot be overwritten. "
+            "Please enter a different name."
+        )
+        iface['analysis_profile_empty'] = "Please enter a profile name."
+        iface['analysis_profile_saved'] = "Analysis settings profile saved."
+        iface['analysis_profile_missing_items'] = (
+            "Some items referenced by this profile are unavailable: {items}."
+        )
         iface['savesession'] = "Save Session"
         iface['opensession'] = "Open Session"
         iface['savesessiontitle'] = "Save Session"
@@ -316,6 +338,28 @@ def localizefq(iface):
         iface['savecsv'] = "Сохранить CSV"
         iface['bcd'] = "Коррекция базовой линии и шумоподавление."
         iface['processbatch'] = "Обработать весь пакет"
+        iface['analysis_profile_label'] = "Профиль настроек:"
+        iface['analysis_profile_default'] = "По умолчанию"
+        iface['analysis_profile_save'] = "Сохранить..."
+        iface['analysis_profile_save_title'] = "Сохранить настройки анализа"
+        iface['analysis_profile_name_label'] = "Имя профиля:"
+        iface['analysis_profile_exists_title'] = "Профиль уже существует"
+        iface['analysis_profile_exists_msg'] = (
+            "Профиль настроек «{name}» уже существует.\n"
+            "Перезаписать его (новая версия будет добавлена в историю) "
+            "или задать другое имя?"
+        )
+        iface['analysis_profile_overwrite'] = "Перезаписать"
+        iface['analysis_profile_rename'] = "Переименовать"
+        iface['analysis_profile_reserved'] = (
+            "Встроенный профиль по умолчанию нельзя перезаписать. "
+            "Введите другое имя."
+        )
+        iface['analysis_profile_empty'] = "Введите имя профиля."
+        iface['analysis_profile_saved'] = "Профиль настроек анализа сохранён."
+        iface['analysis_profile_missing_items'] = (
+            "Некоторые элементы из профиля недоступны: {items}."
+        )
         iface['savesession'] = "Сохранить сессию"
         iface['opensession'] = "Открыть сессию"
         iface['savesessiontitle'] = "Сохранить сессию"
@@ -527,6 +571,30 @@ def localizefq(iface):
         iface['savecsv'] = "Зберегти CSV"
         iface['bcd'] = "Корекція базової лінії та шумозаглушення."
         iface['processbatch'] = "Обробити весь пакет"
+        iface['analysis_profile_label'] = "Профіль налаштувань:"
+        iface['analysis_profile_default'] = "За замовчуванням"
+        iface['analysis_profile_save'] = "Зберегти..."
+        iface['analysis_profile_save_title'] = "Зберегти налаштування аналізу"
+        iface['analysis_profile_name_label'] = "Назва профілю:"
+        iface['analysis_profile_exists_title'] = "Профіль уже існує"
+        iface['analysis_profile_exists_msg'] = (
+            "Профіль налаштувань «{name}» уже існує.\n"
+            "Перезаписати його (нову версію буде додано до історії) "
+            "чи обрати іншу назву?"
+        )
+        iface['analysis_profile_overwrite'] = "Перезаписати"
+        iface['analysis_profile_rename'] = "Перейменувати"
+        iface['analysis_profile_reserved'] = (
+            "Вбудований профіль за замовчуванням не можна перезаписати. "
+            "Введіть іншу назву."
+        )
+        iface['analysis_profile_empty'] = "Введіть назву профілю."
+        iface['analysis_profile_saved'] = (
+            "Профіль налаштувань аналізу збережено."
+        )
+        iface['analysis_profile_missing_items'] = (
+            "Деякі елементи профілю недоступні: {items}."
+        )
         iface['savesession'] = "Зберегти сесію"
         iface['opensession'] = "Відкрити сесію"
         iface['savesessiontitle'] = "Зберегти сесію"
@@ -740,6 +808,28 @@ def localizefq(iface):
         iface['savecsv'] = "Salvează CSV"
         iface['bcd'] = "Corectarea liniei de bază și supresia zgomotului."
         iface['processbatch'] = "Procesează tot lotul"
+        iface['analysis_profile_label'] = "Profil setări:"
+        iface['analysis_profile_default'] = "Implicit"
+        iface['analysis_profile_save'] = "Salvează..."
+        iface['analysis_profile_save_title'] = "Salvează setările analizei"
+        iface['analysis_profile_name_label'] = "Nume profil:"
+        iface['analysis_profile_exists_title'] = "Profilul există deja"
+        iface['analysis_profile_exists_msg'] = (
+            "Un profil de setări numit \"{name}\" există deja.\n"
+            "Îl suprascrieți (o nouă versiune va fi adăugată în istoric) "
+            "sau alegeți alt nume?"
+        )
+        iface['analysis_profile_overwrite'] = "Suprascrie"
+        iface['analysis_profile_rename'] = "Redenumește"
+        iface['analysis_profile_reserved'] = (
+            "Profilul implicit nu poate fi suprascris. "
+            "Introduceți un alt nume."
+        )
+        iface['analysis_profile_empty'] = "Introduceți un nume de profil."
+        iface['analysis_profile_saved'] = "Profilul de setări a fost salvat."
+        iface['analysis_profile_missing_items'] = (
+            "Unele elemente ale profilului nu sunt disponibile: {items}."
+        )
         iface['savesession'] = "Salvează sesiunea"
         iface['opensession'] = "Deschide sesiunea"
         iface['savesessiontitle'] = "Salvează sesiunea"
@@ -951,6 +1041,32 @@ def localizefq(iface):
         iface['bcd'] = "Correction de la ligne de base et suppression du"\
                        " bruit."
         iface['processbatch'] = "Traiter tout le lot"
+        iface['analysis_profile_label'] = "Profil de paramètres :"
+        iface['analysis_profile_default'] = "Par défaut"
+        iface['analysis_profile_save'] = "Enregistrer..."
+        iface['analysis_profile_save_title'] = (
+            "Enregistrer les paramètres d'analyse"
+        )
+        iface['analysis_profile_name_label'] = "Nom du profil :"
+        iface['analysis_profile_exists_title'] = "Le profil existe déjà"
+        iface['analysis_profile_exists_msg'] = (
+            "Un profil nommé « {name} » existe déjà.\n"
+            "L'écraser (une nouvelle version sera ajoutée à l'historique) "
+            "ou choisir un autre nom ?"
+        )
+        iface['analysis_profile_overwrite'] = "Écraser"
+        iface['analysis_profile_rename'] = "Renommer"
+        iface['analysis_profile_reserved'] = (
+            "Le profil par défaut ne peut pas être écrasé. "
+            "Veuillez saisir un autre nom."
+        )
+        iface['analysis_profile_empty'] = "Veuillez saisir un nom de profil."
+        iface['analysis_profile_saved'] = (
+            "Profil de paramètres d'analyse enregistré."
+        )
+        iface['analysis_profile_missing_items'] = (
+            "Certains éléments du profil sont indisponibles : {items}."
+        )
         iface['savesession'] = "Enregistrer la session"
         iface['opensession'] = "Ouvrir la session"
         iface['savesessiontitle'] = "Enregistrer la session"
@@ -1159,6 +1275,28 @@ def localizefq(iface):
         iface['savecsv'] = "Запазване на CSV"
         iface['bcd'] = "Корекция на базовата линия и шумопотискане."
         iface['processbatch'] = "Обработка на целия пакет"
+        iface['analysis_profile_label'] = "Профил с настройки:"
+        iface['analysis_profile_default'] = "По подразбиране"
+        iface['analysis_profile_save'] = "Запази..."
+        iface['analysis_profile_save_title'] = "Запазване на настройките"
+        iface['analysis_profile_name_label'] = "Име на профила:"
+        iface['analysis_profile_exists_title'] = "Профилът вече съществува"
+        iface['analysis_profile_exists_msg'] = (
+            "Профил с име „{name}“ вече съществува.\n"
+            "Да се презапише ли (нова версия ще бъде добавена в историята) "
+            "или да се избере друго име?"
+        )
+        iface['analysis_profile_overwrite'] = "Презапиши"
+        iface['analysis_profile_rename'] = "Преименувай"
+        iface['analysis_profile_reserved'] = (
+            "Вграденият профил по подразбиране не може да бъде презаписан. "
+            "Въведете друго име."
+        )
+        iface['analysis_profile_empty'] = "Моля, въведете име на профила."
+        iface['analysis_profile_saved'] = "Профилът с настройки е запазен."
+        iface['analysis_profile_missing_items'] = (
+            "Някои елементи от профила не са налични: {items}."
+        )
         iface['savesession'] = "Запазване на сесията"
         iface['opensession'] = "Отваряне на сесия"
         iface['savesessiontitle'] = "Запазване на сесията"
@@ -1365,6 +1503,33 @@ def localizefq(iface):
         iface['savecsv'] = "CSV speichern"
         iface['bcd'] = "Basislinienkorrektur und Rauschunterdrückung."
         iface['processbatch'] = "Gesamten Stapel verarbeiten"
+        iface['analysis_profile_label'] = "Einstellungsprofil:"
+        iface['analysis_profile_default'] = "Standard"
+        iface['analysis_profile_save'] = "Speichern..."
+        iface['analysis_profile_save_title'] = "Analyseeinstellungen speichern"
+        iface['analysis_profile_name_label'] = "Profilname:"
+        iface['analysis_profile_exists_title'] = "Profil existiert bereits"
+        iface['analysis_profile_exists_msg'] = (
+            "Ein Einstellungsprofil mit dem Namen „{name}“ existiert "
+            "bereits.\n"
+            "Überschreiben (eine neue Version wird zur Historie hinzugefügt) "
+            "oder umbenennen?"
+        )
+        iface['analysis_profile_overwrite'] = "Überschreiben"
+        iface['analysis_profile_rename'] = "Umbenennen"
+        iface['analysis_profile_reserved'] = (
+            "Das integrierte Standardprofil kann nicht überschrieben werden. "
+            "Bitte geben Sie einen anderen Namen ein."
+        )
+        iface['analysis_profile_empty'] = (
+            "Bitte geben Sie einen Profilnamen ein."
+        )
+        iface['analysis_profile_saved'] = (
+            "Analyseeinstellungsprofil gespeichert."
+        )
+        iface['analysis_profile_missing_items'] = (
+            "Einige Elemente dieses Profils sind nicht verfügbar: {items}."
+        )
         iface['savesession'] = "Sitzung speichern"
         iface['opensession'] = "Sitzung öffnen"
         iface['savesessiontitle'] = "Sitzung speichern"
@@ -1549,6 +1714,26 @@ def localizefq(iface):
         iface['savecsv'] = "保存 CSV "
         iface['bcd'] = "基线校正与降噪。 "
         iface['processbatch'] = "处理整个批次 "
+        iface['analysis_profile_label'] = "分析配置方案："
+        iface['analysis_profile_default'] = "默认"
+        iface['analysis_profile_save'] = "保存..."
+        iface['analysis_profile_save_title'] = "保存分析设置"
+        iface['analysis_profile_name_label'] = "配置名称："
+        iface['analysis_profile_exists_title'] = "配置已存在"
+        iface['analysis_profile_exists_msg'] = (
+            "已存在名为“{name}”的分析配置方案。\n"
+            "是否覆盖它（将在历史记录中追加新版本）或重命名？"
+        )
+        iface['analysis_profile_overwrite'] = "覆盖"
+        iface['analysis_profile_rename'] = "重命名"
+        iface['analysis_profile_reserved'] = (
+            "内置默认配置方案不能被覆盖，请输入其他名称。"
+        )
+        iface['analysis_profile_empty'] = "请输入配置名称。"
+        iface['analysis_profile_saved'] = "分析配置方案已保存。"
+        iface['analysis_profile_missing_items'] = (
+            "此配置方案引用的部分项目当前不可用：{items}。"
+        )
         iface['savesession'] = "保存会话 "
         iface['opensession'] = "打开会话 "
         iface['savesessiontitle'] = "保存会话 "

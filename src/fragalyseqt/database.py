@@ -216,6 +216,14 @@ class SavedSessionRecord:
 
 
 @dataclass
+class AnalysisProfileRecord:
+    created_by: str
+    name: str
+    params_json: str
+    supersedes_id: Optional[int] = None
+
+
+@dataclass
 class SessionTabRecord:
     session_id: int
     tab_order: int
@@ -305,6 +313,22 @@ class DatabaseBackend(ABC):
     def hide_session(self, session_id: int) -> None:
         """Mark a session as deleted by inserting a tombstone record.
         Append-only: no UPDATE or DELETE involved."""
+
+    @abstractmethod
+    def store_analysis_profile(self, record: AnalysisProfileRecord) -> int:
+        """Insert an analysis_profile row. Returns new id."""
+
+    @abstractmethod
+    def find_analysis_profile_by_name(self, name: str) -> Optional[dict]:
+        """Return the current profile with this name, or None."""
+
+    @abstractmethod
+    def get_analysis_profile(self, profile_id: int) -> dict:
+        """Return any profile version by id, including superseded rows."""
+
+    @abstractmethod
+    def get_analysis_profile_list(self) -> list[dict]:
+        """Return current (non-superseded) analysis profiles."""
 
     @abstractmethod
     def close(self) -> None:
@@ -671,6 +695,38 @@ class SQLiteBackend(_ReferenceProfileMixin, _SQLiteBase, DatabaseBackend):
         if self._auto_commit:
             self._conn.commit()
 
+    def store_analysis_profile(self, record: AnalysisProfileRecord) -> int:
+        cur = self._conn.execute(
+            'INSERT INTO analysis_profile '
+            '(created_at,created_by,supersedes_id,name,params_json)'
+            ' VALUES (?,?,?,?,?)',
+            (self._now(), record.created_by, record.supersedes_id,
+             record.name, record.params_json))
+        if self._auto_commit:
+            self._conn.commit()
+        return cur.lastrowid
+
+    def find_analysis_profile_by_name(self, name: str) -> Optional[dict]:
+        cur = self._conn.execute(
+            'SELECT * FROM current_analysis_profile'
+            ' WHERE name=? COLLATE NOCASE LIMIT 1', (name,))
+        row = cur.fetchone()
+        return dict(row) if row else None
+
+    def get_analysis_profile(self, profile_id: int) -> dict:
+        cur = self._conn.execute(
+            'SELECT * FROM analysis_profile WHERE id=?', (profile_id,))
+        row = cur.fetchone()
+        if row is None:
+            raise KeyError(f'Analysis profile not found: {profile_id}')
+        return dict(row)
+
+    def get_analysis_profile_list(self) -> list[dict]:
+        cur = self._conn.execute(
+            'SELECT * FROM current_analysis_profile'
+            ' ORDER BY name COLLATE NOCASE, id')
+        return [dict(r) for r in cur.fetchall()]
+
 
 # ---------------------------------------------------------------------------
 # SQLite backend — reference profiles (refprofiles.db)
@@ -774,6 +830,16 @@ CREATE TABLE IF NOT EXISTS allele_call (
     is_stutter      INTEGER NOT NULL DEFAULT 0,
     note            TEXT
 );
+CREATE TABLE IF NOT EXISTS analysis_profile (
+    id              INTEGER PRIMARY KEY,
+    created_at      TEXT    NOT NULL,
+    created_by      TEXT    NOT NULL,
+    supersedes_id   INTEGER REFERENCES analysis_profile(id),
+    name            TEXT    NOT NULL,
+    params_json     TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_analysis_profile_name
+    ON analysis_profile(name);
 CREATE TABLE IF NOT EXISTS saved_session (
     id              INTEGER PRIMARY KEY,
     created_at      TEXT    NOT NULL,
@@ -795,6 +861,7 @@ CREATE TABLE IF NOT EXISTS session_tab (
 DROP VIEW IF EXISTS current_allele_call;
 DROP VIEW IF EXISTS current_peak_call;
 DROP VIEW IF EXISTS current_analysis_run;
+DROP VIEW IF EXISTS current_analysis_profile;
 DROP VIEW IF EXISTS current_saved_session;
 CREATE VIEW current_analysis_run AS
     SELECT * FROM analysis_run WHERE id NOT IN (
@@ -809,6 +876,11 @@ CREATE VIEW current_allele_call AS
     WHERE id NOT IN (
         SELECT supersedes_id FROM allele_call WHERE supersedes_id IS NOT NULL)
       AND peak_id IN (SELECT id FROM current_peak_call);
+CREATE VIEW current_analysis_profile AS
+    SELECT * FROM analysis_profile
+    WHERE id NOT IN (
+        SELECT supersedes_id FROM analysis_profile
+        WHERE supersedes_id IS NOT NULL);
 CREATE VIEW current_saved_session AS
     SELECT * FROM saved_session
     WHERE id NOT IN (

@@ -36,18 +36,21 @@ _SAMPLE_HID_2 = os.path.join(_KIT_DIR, 'PPF6C_NTD01.hid')
 _SAMPLE_HID_3 = os.path.join(_KIT_DIR, 'PPF6C_NTD02.hid')
 
 
-@pytest.fixture(scope='module')
-def qapp():
-    from pyqtgraph.Qt.QtWidgets import QApplication
-    return QApplication.instance() or QApplication([])
-
-
 @pytest.fixture
 def main_window(qapp):
     window = FragalyseApp()
     window.show()
     yield window
+    if window._soap_server is not None:
+        window._soap_server.stop()
+        window._soap_server = None
+    if window._db is not None:
+        window._db.close()
+    if window._refdb is not None:
+        window._refdb.close()
     window.close()
+    window.deleteLater()
+    qapp.processEvents()
 
 
 def _peak_label_texts(plot_widget):

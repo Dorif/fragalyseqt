@@ -38,12 +38,6 @@ _CALLS = [
 ]
 
 
-@pytest.fixture(scope='module')
-def qapp():
-    from pyqtgraph.Qt.QtWidgets import QApplication
-    return QApplication.instance() or QApplication([])
-
-
 @pytest.fixture
 def iface():
     # localizefq() picks the language from $LANG, so the dialog strings differ

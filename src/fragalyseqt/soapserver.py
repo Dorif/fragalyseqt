@@ -413,6 +413,77 @@ class _SOAPHandler(BaseHTTPRequestHandler):
         return self._str(env)
 
     # ------------------------------------------------------------------
+    # Analysis profile operations
+    # ------------------------------------------------------------------
+
+    def _op_ListAnalysisProfiles(self, _params):
+        env, resp = self._resp('ListAnalysisProfiles')
+        for prof in self.bridge.list_analysis_profiles():
+            self._fields(resp, 'profile', {
+                'profile_id': prof['profile_id'],
+                'name': prof['name'],
+                'is_default': prof['is_default'],
+                'created_at': prof['created_at'],
+                'created_by': prof['created_by'],
+            })
+        return self._str(env)
+
+    def _op_GetAnalysisProfile(self, params):
+        data = self.bridge.get_analysis_profile(
+            profile_id=(params or {}).get('profile_id'),
+            name=(params or {}).get('name'),
+        )
+        env, resp = self._resp('GetAnalysisProfile')
+        prof_el = SubElement(resp, f'{_F}profile')
+        for k in ('profile_id', 'name', 'is_default',
+                  'created_at', 'created_by'):
+            val = data[k]
+            SubElement(prof_el, f'{_F}{k}').text = (
+                'true' if val is True
+                else 'false' if val is False
+                else str(val))
+        self._fields(prof_el, 'params', data['params'])
+        return self._str(env)
+
+    def _op_SaveAnalysisProfile(self, params):
+        self._req(params, 'name')
+        res = self.bridge.save_analysis_profile(params)
+        env, resp = self._resp('SaveAnalysisProfile')
+        SubElement(resp, f'{_F}status').text = str(res['status'])
+        SubElement(resp, f'{_F}saved').text = (
+            'true' if res['saved'] else 'false')
+        SubElement(resp, f'{_F}conflict').text = (
+            'true' if res['conflict'] else 'false')
+        SubElement(resp, f'{_F}name').text = str(res['name'])
+        if res.get('profile_id') is not None:
+            SubElement(resp, f'{_F}profile_id').text = str(res['profile_id'])
+        if res.get('existing_profile_id') is not None:
+            SubElement(resp, f'{_F}existing_profile_id').text = str(
+                res['existing_profile_id'])
+        if res.get('supersedes_id') is not None:
+            SubElement(resp, f'{_F}supersedes_id').text = str(
+                res['supersedes_id'])
+        SubElement(resp, f'{_F}overwritten').text = (
+            'true' if res['overwritten'] else 'false')
+        if res.get('message'):
+            SubElement(resp, f'{_F}message').text = str(res['message'])
+        return self._str(env)
+
+    def _op_ApplyAnalysisProfile(self, params):
+        sid = int(self._req(params, 'session_id'))
+        res = self.bridge.apply_analysis_profile(
+            sid,
+            profile_id=(params or {}).get('profile_id'),
+            name=(params or {}).get('name'),
+        )
+        env, resp = self._resp('ApplyAnalysisProfile')
+        SubElement(resp, f'{_F}success').text = (
+            'true' if res['success'] else 'false')
+        SubElement(resp, f'{_F}profile_name').text = str(res['profile_name'])
+        self._fields(resp, 'params', res['params'])
+        return self._str(env)
+
+    # ------------------------------------------------------------------
     # Frequency tables and reference profiles
     # ------------------------------------------------------------------
 

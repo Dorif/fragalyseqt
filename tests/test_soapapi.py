@@ -67,12 +67,6 @@ _SAMPLE_HID = os.path.join(
 )
 
 
-@pytest.fixture(scope='module')
-def qapp():
-    from pyqtgraph.Qt.QtWidgets import QApplication
-    return QApplication.instance() or QApplication([])
-
-
 def _envelope(body_xml: str) -> bytes:
     return (
         '<?xml version="1.0" encoding="UTF-8"?>'
@@ -147,14 +141,25 @@ class _LiveSOAP:
 @pytest.fixture
 def soap_env(qapp, tmp_path):
     window = FragalyseApp()
+    old_db = window._db
+    old_refdb = window._refdb
     window._db = SQLiteBackend(str(tmp_path / 'casework.db'))
     window._refdb = RefProfileBackend(str(tmp_path / 'refprofiles.db'))
+    if old_db is not None:
+        old_db.close()
+    if old_refdb is not None:
+        old_refdb.close()
     live = _LiveSOAP(qapp, window)
     yield live
     live.close()
+    if window._soap_server is not None:
+        window._soap_server.stop()
+        window._soap_server = None
     window._db.close()
     window._refdb.close()
     window.close()
+    window.deleteLater()
+    qapp.processEvents()
 
 
 def _seed_session_alleles(state):
@@ -779,3 +784,194 @@ def test_readonly_session_negative_id_and_saturated_peak(soap_env):
     )
     assert status == 500
     assert root.findtext('.//faultcode') == 'soap:Client'
+
+
+# ---------------------------------------------------------------------------
+# 5. Analysis settings profiles (CRUD, conflict/rename/overwrite, apply)
+# ---------------------------------------------------------------------------
+
+def test_analysis_profiles_crud_conflict_overwrite_and_apply(soap_env):
+    from fragalyseqt.fragalyseqt import FileState
+
+    win = soap_env.window
+    st = FileState()
+    st.abif_raw = {'DATA1': [0] * 100, 'DATA2': [0] * 100, 'Dye#1': 2}
+    st.udatac = ['DATA1', 'DATA2']
+    st.Dye = ['6-FAM', 'VIC']
+    st.dyerange = range(2)
+    tab_w = win._create_tab_content(st)
+    win.file_states.append(st)
+    win.file_tab.addTab(tab_w, 'profile_api.fsa')
+
+    # Initially only the built-in virtual Default profile exists
+    status, root = soap_env.call('<fq:ListAnalysisProfiles/>')
+    assert status == 200
+    items = root.findall(f'.//{_F}ListAnalysisProfilesResponse/{_F}profile')
+    assert len(items) == 1
+    assert items[0].findtext(f'{_F}profile_id') == '0'
+    assert items[0].findtext(f'{_F}name') == 'Default'
+    assert items[0].findtext(f'{_F}is_default') == 'true'
+
+    # GetAnalysisProfile works for Default by id=0 and by name
+    status, root = soap_env.call(
+        '<fq:GetAnalysisProfile><fq:profile_id>0</fq:profile_id>'
+        '</fq:GetAnalysisProfile>'
+    )
+    assert status == 200
+    prof_el = root.find(f'.//{_F}GetAnalysisProfileResponse/{_F}profile')
+    assert prof_el.findtext(f'{_F}name') == 'Default'
+    assert prof_el.findtext(f'{_F}params/{_F}min_height') == '75'
+
+    # Configure tab and save its settings as a named profile
+    status, _ = soap_env.call(
+        '<fq:SetAnalysisParams>'
+        '<fq:session_id>0</fq:session_id>'
+        '<fq:params>'
+        '  <fq:min_height>240</fq:min_height>'
+        '  <fq:peak_window>71</fq:peak_window>'
+        '  <fq:allele_min_height>160</fq:allele_min_height>'
+        '  <fq:baseline_correction>true</fq:baseline_correction>'
+        '</fq:params>'
+        '</fq:SetAnalysisParams>'
+    )
+    assert status == 200
+
+    status, root = soap_env.call(
+        '<fq:SaveAnalysisProfile>'
+        '<fq:name>RoutineSTR</fq:name>'
+        '<fq:session_id>0</fq:session_id>'
+        '<fq:created_by>api_tester</fq:created_by>'
+        '</fq:SaveAnalysisProfile>'
+    )
+    assert status == 200
+    sresp = root.find(f'.//{_F}SaveAnalysisProfileResponse')
+    assert sresp.findtext(f'{_F}status') == 'saved'
+    assert sresp.findtext(f'{_F}saved') == 'true'
+    assert sresp.findtext(f'{_F}conflict') == 'false'
+    assert sresp.findtext(f'{_F}overwritten') == 'false'
+    assert sresp.findtext(f'{_F}name') == 'RoutineSTR'
+    first_id = int(sresp.findtext(f'{_F}profile_id'))
+    assert first_id > 0
+    assert st.profile_combo.findData('RoutineSTR') > 0
+
+    # Duplicate name (case-insensitive) without overwrite/new_name -> conflict
+    status, root = soap_env.call(
+        '<fq:SaveAnalysisProfile>'
+        '<fq:name>routinestr</fq:name>'
+        '<fq:params><fq:min_height>450</fq:min_height></fq:params>'
+        '</fq:SaveAnalysisProfile>'
+    )
+    assert status == 200
+    cresp = root.find(f'.//{_F}SaveAnalysisProfileResponse')
+    assert cresp.findtext(f'{_F}status') == 'conflict'
+    assert cresp.findtext(f'{_F}saved') == 'false'
+    assert cresp.findtext(f'{_F}conflict') == 'true'
+    assert int(cresp.findtext(f'{_F}existing_profile_id')) == first_id
+
+    # Rename path creates a distinct profile without superseding RoutineSTR
+    status, root = soap_env.call(
+        '<fq:SaveAnalysisProfile>'
+        '<fq:name>RoutineSTR</fq:name>'
+        '<fq:new_name>RoutineSTR_v2</fq:new_name>'
+        '<fq:params><fq:min_height>450</fq:min_height></fq:params>'
+        '</fq:SaveAnalysisProfile>'
+    )
+    assert status == 200
+    rresp = root.find(f'.//{_F}SaveAnalysisProfileResponse')
+    assert rresp.findtext(f'{_F}status') == 'saved'
+    assert rresp.findtext(f'{_F}name') == 'RoutineSTR_v2'
+    assert rresp.findtext(f'{_F}overwritten') == 'false'
+    assert rresp.find(f'{_F}supersedes_id') is None
+
+    # Overwrite path appends a new version superseding first_id
+    status, root = soap_env.call(
+        '<fq:SaveAnalysisProfile>'
+        '<fq:name>RoutineSTR</fq:name>'
+        '<fq:overwrite>true</fq:overwrite>'
+        '<fq:params>'
+        '  <fq:min_height>600</fq:min_height>'
+        '  <fq:baseline_correction>false</fq:baseline_correction>'
+        '</fq:params>'
+        '</fq:SaveAnalysisProfile>'
+    )
+    assert status == 200
+    oresp = root.find(f'.//{_F}SaveAnalysisProfileResponse')
+    assert oresp.findtext(f'{_F}status') == 'saved'
+    assert oresp.findtext(f'{_F}overwritten') == 'true'
+    second_id = int(oresp.findtext(f'{_F}profile_id'))
+    assert second_id != first_id
+    assert int(oresp.findtext(f'{_F}supersedes_id')) == first_id
+
+    # Append-only history preserved: old id still holds min_height=240
+    status, root = soap_env.call(
+        '<fq:GetAnalysisProfile>'
+        f'<fq:profile_id>{first_id}</fq:profile_id>'
+        '</fq:GetAnalysisProfile>'
+    )
+    assert status == 200
+    old_el = root.find(f'.//{_F}GetAnalysisProfileResponse/{_F}profile')
+    assert old_el.findtext(f'{_F}params/{_F}min_height') == '240'
+    assert old_el.findtext(f'{_F}params/{_F}baseline_correction') == 'true'
+
+    # Current version by name holds the overwritten values
+    status, root = soap_env.call(
+        '<fq:GetAnalysisProfile><fq:name>RoutineSTR</fq:name>'
+        '</fq:GetAnalysisProfile>'
+    )
+    assert status == 200
+    cur_el = root.find(f'.//{_F}GetAnalysisProfileResponse/{_F}profile')
+    assert int(cur_el.findtext(f'{_F}profile_id')) == second_id
+    assert cur_el.findtext(f'{_F}params/{_F}min_height') == '600'
+
+    # ListAnalysisProfiles shows Default + 2 current user profiles
+    status, root = soap_env.call('<fq:ListAnalysisProfiles/>')
+    assert status == 200
+    names = [
+        el.findtext(f'{_F}name')
+        for el in root.findall(
+            f'.//{_F}ListAnalysisProfilesResponse/{_F}profile')
+    ]
+    assert names == ['Default', 'RoutineSTR', 'RoutineSTR_v2']
+
+    # ApplyAnalysisProfile applies saved settings and updates combo selection
+    status, root = soap_env.call(
+        '<fq:ApplyAnalysisProfile>'
+        '<fq:session_id>0</fq:session_id>'
+        '<fq:name>RoutineSTR</fq:name>'
+        '</fq:ApplyAnalysisProfile>'
+    )
+    assert status == 200
+    aresp = root.find(f'.//{_F}ApplyAnalysisProfileResponse')
+    assert aresp.findtext(f'{_F}success') == 'true'
+    assert aresp.findtext(f'{_F}profile_name') == 'RoutineSTR'
+    assert aresp.findtext(f'{_F}params/{_F}min_height') == '600'
+    assert st.profile_combo.currentData() == 'RoutineSTR'
+
+    # Applying Default restores default settings
+    status, root = soap_env.call(
+        '<fq:ApplyAnalysisProfile>'
+        '<fq:session_id>0</fq:session_id>'
+        '<fq:name>Default</fq:name>'
+        '</fq:ApplyAnalysisProfile>'
+    )
+    assert status == 200
+    dresp = root.find(f'.//{_F}ApplyAnalysisProfileResponse')
+    assert dresp.findtext(f'{_F}params/{_F}min_height') == '75'
+    assert dresp.findtext(f'{_F}params/{_F}baseline_correction') == 'false'
+    assert st.profile_combo.currentData() == 'Default'
+
+    # Validation faults: reserved name Default, nonexistent profile, bad combo
+    for bad_body in (
+        '<fq:SaveAnalysisProfile><fq:name>Default</fq:name>'
+        '<fq:params><fq:min_height>100</fq:min_height></fq:params>'
+        '</fq:SaveAnalysisProfile>',
+        '<fq:SaveAnalysisProfile><fq:name>RoutineSTR</fq:name>'
+        '<fq:overwrite>true</fq:overwrite><fq:new_name>Other</fq:new_name>'
+        '<fq:params><fq:min_height>100</fq:min_height></fq:params>'
+        '</fq:SaveAnalysisProfile>',
+        '<fq:GetAnalysisProfile><fq:name>NoSuchProfile</fq:name>'
+        '</fq:GetAnalysisProfile>',
+    ):
+        status, root = soap_env.call(bad_body)
+        assert status == 500
+        assert root.findtext('.//faultcode') == 'soap:Client'

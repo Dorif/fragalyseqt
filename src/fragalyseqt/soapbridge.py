@@ -502,6 +502,249 @@ class SOAPBridge(QObject):
         return self._run_in_main_thread(_do)
 
     # ------------------------------------------------------------------
+    # Analysis profile operations
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _no_panel_label() -> str:
+        from .localize import localizefq
+        msg = {}
+        localizefq(msg)
+        return msg.get('nopanel', 'No panel loaded')
+
+    def _state_params_for_profile(self, state) -> dict:
+        no_panel = self._no_panel_label()
+        panel_name = state.panel_combo.currentText()
+        if panel_name == no_panel:
+            panel_name = ''
+        return {
+            'min_height': int(round(state.getheight.value())),
+            'min_width': int(round(state.getwidth.value())),
+            'min_prominence': int(round(state.getprominence.value())),
+            'halfwindow_width': int(round(state.gethalfwin.value())),
+            'peak_window': int(round(state.getpkwlen.value())),
+            'baseline_correction': bool(state.bcd.isChecked()),
+            'size_standard': state.ILS.currentText(),
+            'sizing_method': state.SM.currentText(),
+            'panel': panel_name,
+            'allele_min_height': int(round(state.allele_min_height.value())),
+            'homo_min_height': int(round(state.homo_min_height.value())),
+            'size_call': bool(
+                state.sizecall.isChecked() or len(state.peaksizes) > 0),
+        }
+
+    def list_analysis_profiles(self) -> list:
+        from .analysisprofiles import DEFAULT_PROFILE_NAME
+        with self._lock:
+            rows = self._w._get_db().get_analysis_profile_list()
+            result = [{
+                'profile_id': 0,
+                'name': DEFAULT_PROFILE_NAME,
+                'is_default': True,
+                'created_at': '',
+                'created_by': 'system',
+            }]
+            for r in rows:
+                result.append({
+                    'profile_id': r['id'],
+                    'name': r['name'],
+                    'is_default': False,
+                    'created_at': r['created_at'],
+                    'created_by': r['created_by'],
+                })
+            return result
+
+    def get_analysis_profile(self, profile_id=None, name=None) -> dict:
+        from .analysisprofiles import (
+            DEFAULT_ANALYSIS_PARAMS,
+            DEFAULT_PROFILE_NAME,
+            params_from_row,
+        )
+        pid = _opt_int(profile_id, 'profile_id')
+        clean_name = (name or '').strip()
+        if (pid is None) == (not clean_name):
+            raise ValueError('Provide exactly one of profile_id or name')
+        if pid == 0 or (
+            clean_name
+            and clean_name.casefold() == DEFAULT_PROFILE_NAME.casefold()
+        ):
+            return {
+                'profile_id': 0,
+                'name': DEFAULT_PROFILE_NAME,
+                'is_default': True,
+                'created_at': '',
+                'created_by': 'system',
+                'params': dict(DEFAULT_ANALYSIS_PARAMS),
+            }
+        with self._lock:
+            db = self._w._get_db()
+            if pid is not None:
+                if pid < 0:
+                    raise ValueError(f'Invalid profile_id: {profile_id}')
+                row = db.get_analysis_profile(pid)
+            else:
+                row = db.find_analysis_profile_by_name(clean_name)
+                if row is None:
+                    raise KeyError(
+                        f'Analysis profile not found: {clean_name}')
+            return {
+                'profile_id': row['id'],
+                'name': row['name'],
+                'is_default': False,
+                'created_at': row['created_at'],
+                'created_by': row['created_by'],
+                'params': params_from_row(row),
+            }
+
+    def save_analysis_profile(self, payload: dict) -> dict:
+        import getpass
+        from .analysisprofiles import (
+            AnalysisProfileConflict,
+            save_analysis_profile as _save_profile,
+        )
+        if not isinstance(payload, dict):
+            raise ValueError('payload must be a mapping')
+        name = payload.get('name')
+        sid = _opt_int(payload.get('session_id'), 'session_id')
+        explicit_params = payload.get('params')
+        if sid is None and explicit_params is None:
+            raise ValueError('Provide session_id or params')
+        if explicit_params is not None and not isinstance(
+                explicit_params, dict):
+            raise ValueError('params must be a mapping')
+        ow_raw = payload.get('overwrite')
+        if ow_raw is None or (isinstance(ow_raw, str) and not ow_raw.strip()):
+            overwrite = False
+        else:
+            overwrite = _parse_bool(ow_raw, 'overwrite')
+        nn_raw = payload.get('new_name')
+        new_name = (
+            str(nn_raw)
+            if nn_raw is not None and str(nn_raw).strip() != ''
+            else None
+        )
+        created_by = (payload.get('created_by') or '').strip()
+        if not created_by:
+            created_by = getpass.getuser()
+
+        def _do():
+            merged = {}
+            if sid is not None:
+                _, s = self._get_state(sid)
+                merged = self._state_params_for_profile(s)
+            if explicit_params is not None:
+                merged.update(explicit_params)
+            no_panel = self._no_panel_label()
+            if merged.get('panel') == no_panel:
+                merged['panel'] = ''
+            db = self._w._get_db()
+            try:
+                res = _save_profile(
+                    db,
+                    name,
+                    merged,
+                    created_by=created_by,
+                    overwrite=overwrite,
+                    new_name=new_name,
+                )
+            except AnalysisProfileConflict as exc:
+                return {
+                    'status': 'conflict',
+                    'saved': False,
+                    'conflict': True,
+                    'profile_id': None,
+                    'existing_profile_id': exc.profile_id,
+                    'supersedes_id': None,
+                    'overwritten': False,
+                    'name': exc.name,
+                    'message': str(exc),
+                }
+            if hasattr(self._w, '_refresh_analysis_profile_combos'):
+                self._w._refresh_analysis_profile_combos()
+            return {
+                'status': 'saved',
+                'saved': True,
+                'conflict': False,
+                'profile_id': res['profile_id'],
+                'existing_profile_id': None,
+                'supersedes_id': res['supersedes_id'],
+                'overwritten': res['overwritten'],
+                'name': res['name'],
+                'message': '',
+            }
+
+        return self._run_in_main_thread(_do)
+
+    def apply_analysis_profile(self, session_id, profile_id=None,
+                               name=None) -> dict:
+        prof = self.get_analysis_profile(profile_id=profile_id, name=name)
+        no_panel = self._no_panel_label()
+        apply_params = dict(prof['params'])
+        if not apply_params.get('panel'):
+            apply_params['panel'] = no_panel
+
+        def _do():
+            _, s = self._get_state(session_id)
+            if s.readonly:
+                raise ValueError(
+                    'Cannot modify parameters of a read-only session')
+            if hasattr(self._w, '_apply_analysis_profile_to_state'):
+                self._w._apply_analysis_profile_to_state(
+                    s, apply_params, profile_name=prof['name'], strict=True)
+            else:
+                self._apply_params_direct(s, apply_params)
+            return {
+                'success': True,
+                'profile_name': prof['name'],
+                'params': self.get_analysis_params(session_id),
+            }
+
+        return self._run_in_main_thread(_do)
+
+    def _apply_params_direct(self, s, params: dict) -> None:
+        int_specs = [
+            (s.getheight, 'min_height', 1, 64000),
+            (s.getwidth, 'min_width', 1, 16000),
+            (s.getprominence, 'min_prominence', 1, 64000),
+            (s.gethalfwin, 'halfwindow_width', 1, 1000),
+            (s.getpkwlen, 'peak_window', 1, 4000),
+            (s.allele_min_height, 'allele_min_height', 1, 64000),
+            (s.homo_min_height, 'homo_min_height', 0, 64000),
+        ]
+        parsed_ints = []
+        for widget, key, lo, hi in int_specs:
+            val = _opt_int(params[key], key)
+            if val is None or val < lo or val > hi:
+                raise ValueError(
+                    f'{key} must be an integer between {lo} and {hi}')
+            parsed_ints.append((widget, val))
+        parsed_combos = []
+        for widget, key in ((s.ILS, 'size_standard'),
+                            (s.SM, 'sizing_method'),
+                            (s.panel_combo, 'panel')):
+            val = params[key]
+            if val is None or widget.findText(str(val)) < 0:
+                raise ValueError(f'Unknown {key}: {val!r}')
+            parsed_combos.append((widget, str(val)))
+        for widget, val in parsed_ints:
+            widget.blockSignals(True)
+            widget.setValue(val)
+            widget.blockSignals(False)
+        bcd = bool(params['baseline_correction'])
+        s.bcd.blockSignals(True)
+        s.bcd.setChecked(bcd)
+        s.bcd.blockSignals(False)
+        s.do_BCD = bcd
+        for widget, val in parsed_combos:
+            widget.blockSignals(True)
+            widget.setCurrentText(val)
+            widget.blockSignals(False)
+        s.sizecall.blockSignals(True)
+        s.sizecall.setChecked(bool(params['size_call']))
+        s.sizecall.blockSignals(False)
+        self._w.reanalyse(s)
+
+    # ------------------------------------------------------------------
     # Frequency table and reference profile operations
     # ------------------------------------------------------------------
 

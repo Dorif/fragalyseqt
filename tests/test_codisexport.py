@@ -380,16 +380,8 @@ def _make_state(alleles):
     )
 
 
-@pytest.fixture(scope="module")
-def qapp():
-    pytest.importorskip("pyqtgraph")
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from pyqtgraph.Qt.QtWidgets import QApplication
-
-    return QApplication.instance() or QApplication([])
-
-
 def test_codis_export_dialog_ddem_mode_and_build(qapp, monkeypatch):
+    pytest.importorskip("pyqtgraph")
     from fragalyseqt import codisexport as ce
 
     msg = {}

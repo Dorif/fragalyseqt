@@ -81,6 +81,27 @@
         </xsd:sequence>
       </xsd:complexType>
 
+      <xsd:complexType name="AnalysisProfileInfo">
+        <xsd:sequence>
+          <xsd:element name="profile_id" type="xsd:int"/>
+          <xsd:element name="name"       type="xsd:string"/>
+          <xsd:element name="is_default" type="xsd:boolean"/>
+          <xsd:element name="created_at" type="xsd:string"/>
+          <xsd:element name="created_by" type="xsd:string"/>
+        </xsd:sequence>
+      </xsd:complexType>
+
+      <xsd:complexType name="AnalysisProfileDetail">
+        <xsd:sequence>
+          <xsd:element name="profile_id" type="xsd:int"/>
+          <xsd:element name="name"       type="xsd:string"/>
+          <xsd:element name="is_default" type="xsd:boolean"/>
+          <xsd:element name="created_at" type="xsd:string"/>
+          <xsd:element name="created_by" type="xsd:string"/>
+          <xsd:element name="params"     type="tns:AnalysisParams"/>
+        </xsd:sequence>
+      </xsd:complexType>
+
       <!-- Reference profile types -->
       <xsd:complexType name="RefProfileInfo">
         <xsd:sequence>
@@ -227,6 +248,30 @@
       <xsd:element name="DeleteSession">
         <xsd:complexType><xsd:sequence>
           <xsd:element name="session_id" type="xsd:int"/>
+        </xsd:sequence></xsd:complexType>
+      </xsd:element>
+      <xsd:element name="ListAnalysisProfiles"/>
+      <xsd:element name="GetAnalysisProfile">
+        <xsd:complexType><xsd:sequence>
+          <xsd:element name="profile_id" type="xsd:int"    minOccurs="0"/>
+          <xsd:element name="name"       type="xsd:string" minOccurs="0"/>
+        </xsd:sequence></xsd:complexType>
+      </xsd:element>
+      <xsd:element name="SaveAnalysisProfile">
+        <xsd:complexType><xsd:sequence>
+          <xsd:element name="name"       type="xsd:string"/>
+          <xsd:element name="session_id" type="xsd:int"            minOccurs="0"/>
+          <xsd:element name="params"     type="tns:AnalysisParams" minOccurs="0"/>
+          <xsd:element name="overwrite"  type="xsd:boolean"        minOccurs="0"/>
+          <xsd:element name="new_name"   type="xsd:string"         minOccurs="0"/>
+          <xsd:element name="created_by" type="xsd:string"         minOccurs="0"/>
+        </xsd:sequence></xsd:complexType>
+      </xsd:element>
+      <xsd:element name="ApplyAnalysisProfile">
+        <xsd:complexType><xsd:sequence>
+          <xsd:element name="session_id" type="xsd:int"/>
+          <xsd:element name="profile_id" type="xsd:int"    minOccurs="0"/>
+          <xsd:element name="name"       type="xsd:string" minOccurs="0"/>
         </xsd:sequence></xsd:complexType>
       </xsd:element>
       <xsd:element name="ListPanels"/>
@@ -463,6 +508,37 @@
           <xsd:element name="success" type="xsd:boolean"/>
         </xsd:sequence></xsd:complexType>
       </xsd:element>
+      <xsd:element name="ListAnalysisProfilesResponse">
+        <xsd:complexType><xsd:sequence>
+          <xsd:element name="profile" type="tns:AnalysisProfileInfo"
+                       minOccurs="0" maxOccurs="unbounded"/>
+        </xsd:sequence></xsd:complexType>
+      </xsd:element>
+      <xsd:element name="GetAnalysisProfileResponse">
+        <xsd:complexType><xsd:sequence>
+          <xsd:element name="profile" type="tns:AnalysisProfileDetail"/>
+        </xsd:sequence></xsd:complexType>
+      </xsd:element>
+      <xsd:element name="SaveAnalysisProfileResponse">
+        <xsd:complexType><xsd:sequence>
+          <xsd:element name="status"              type="xsd:string"/>
+          <xsd:element name="saved"               type="xsd:boolean"/>
+          <xsd:element name="conflict"            type="xsd:boolean"/>
+          <xsd:element name="name"                type="xsd:string"/>
+          <xsd:element name="profile_id"          type="xsd:int"     minOccurs="0"/>
+          <xsd:element name="existing_profile_id" type="xsd:int"     minOccurs="0"/>
+          <xsd:element name="supersedes_id"       type="xsd:int"     minOccurs="0"/>
+          <xsd:element name="overwritten"         type="xsd:boolean"/>
+          <xsd:element name="message"             type="xsd:string"  minOccurs="0"/>
+        </xsd:sequence></xsd:complexType>
+      </xsd:element>
+      <xsd:element name="ApplyAnalysisProfileResponse">
+        <xsd:complexType><xsd:sequence>
+          <xsd:element name="success"      type="xsd:boolean"/>
+          <xsd:element name="profile_name" type="xsd:string"/>
+          <xsd:element name="params"       type="tns:AnalysisParams"/>
+        </xsd:sequence></xsd:complexType>
+      </xsd:element>
       <xsd:element name="ListPanelsResponse">
         <xsd:complexType><xsd:sequence>
           <xsd:element name="panel_name" type="xsd:string"
@@ -643,6 +719,30 @@
   <message name="DeleteSessionOut">
     <part name="parameters" element="tns:DeleteSessionResponse"/>
   </message>
+  <message name="ListAnalysisProfilesIn">
+    <part name="parameters" element="tns:ListAnalysisProfiles"/>
+  </message>
+  <message name="ListAnalysisProfilesOut">
+    <part name="parameters" element="tns:ListAnalysisProfilesResponse"/>
+  </message>
+  <message name="GetAnalysisProfileIn">
+    <part name="parameters" element="tns:GetAnalysisProfile"/>
+  </message>
+  <message name="GetAnalysisProfileOut">
+    <part name="parameters" element="tns:GetAnalysisProfileResponse"/>
+  </message>
+  <message name="SaveAnalysisProfileIn">
+    <part name="parameters" element="tns:SaveAnalysisProfile"/>
+  </message>
+  <message name="SaveAnalysisProfileOut">
+    <part name="parameters" element="tns:SaveAnalysisProfileResponse"/>
+  </message>
+  <message name="ApplyAnalysisProfileIn">
+    <part name="parameters" element="tns:ApplyAnalysisProfile"/>
+  </message>
+  <message name="ApplyAnalysisProfileOut">
+    <part name="parameters" element="tns:ApplyAnalysisProfileResponse"/>
+  </message>
   <message name="ListPanelsIn">
     <part name="parameters" element="tns:ListPanels"/>
   </message>
@@ -802,6 +902,22 @@
       <input  message="tns:DeleteSessionIn"/>
       <output message="tns:DeleteSessionOut"/>
     </operation>
+    <operation name="ListAnalysisProfiles">
+      <input  message="tns:ListAnalysisProfilesIn"/>
+      <output message="tns:ListAnalysisProfilesOut"/>
+    </operation>
+    <operation name="GetAnalysisProfile">
+      <input  message="tns:GetAnalysisProfileIn"/>
+      <output message="tns:GetAnalysisProfileOut"/>
+    </operation>
+    <operation name="SaveAnalysisProfile">
+      <input  message="tns:SaveAnalysisProfileIn"/>
+      <output message="tns:SaveAnalysisProfileOut"/>
+    </operation>
+    <operation name="ApplyAnalysisProfile">
+      <input  message="tns:ApplyAnalysisProfileIn"/>
+      <output message="tns:ApplyAnalysisProfileOut"/>
+    </operation>
     <operation name="ListPanels">
       <input  message="tns:ListPanelsIn"/>
       <output message="tns:ListPanelsOut"/>
@@ -944,6 +1060,26 @@
     </operation>
     <operation name="DeleteSession">
       <soap:operation soapAction="http://fragalyseqt.dorif.dev/soap/v1/DeleteSession"/>
+      <input><soap:body use="literal"/></input>
+      <output><soap:body use="literal"/></output>
+    </operation>
+    <operation name="ListAnalysisProfiles">
+      <soap:operation soapAction="http://fragalyseqt.dorif.dev/soap/v1/ListAnalysisProfiles"/>
+      <input><soap:body use="literal"/></input>
+      <output><soap:body use="literal"/></output>
+    </operation>
+    <operation name="GetAnalysisProfile">
+      <soap:operation soapAction="http://fragalyseqt.dorif.dev/soap/v1/GetAnalysisProfile"/>
+      <input><soap:body use="literal"/></input>
+      <output><soap:body use="literal"/></output>
+    </operation>
+    <operation name="SaveAnalysisProfile">
+      <soap:operation soapAction="http://fragalyseqt.dorif.dev/soap/v1/SaveAnalysisProfile"/>
+      <input><soap:body use="literal"/></input>
+      <output><soap:body use="literal"/></output>
+    </operation>
+    <operation name="ApplyAnalysisProfile">
+      <soap:operation soapAction="http://fragalyseqt.dorif.dev/soap/v1/ApplyAnalysisProfile"/>
       <input><soap:body use="literal"/></input>
       <output><soap:body use="literal"/></output>
     </operation>
