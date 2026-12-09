@@ -198,3 +198,87 @@ def test_allele_labels_unsized_and_readonly_modes(main_window):
     assert _peak_label_texts(s.plot_widget) == [
         'D3S1358:14', '155.25', 'FGA:21', 'ILS 100'
     ]
+
+
+def test_allele_labels_toggle_updates_in_place_and_keeps_zoom(main_window):
+    idx = main_window._load_file(_SAMPLE_HID)
+    s = main_window.file_states[idx]
+    _seed_peaks(s)
+    main_window.replot(s)
+
+    # Combined mode: toggling updates existing TextItems without clearing plot
+    curves_before = list(s.plot_widget.plotItem.listDataItems())
+    labels_before = [
+        item for item in s.plot_widget.plotItem.items
+        if isinstance(item, fq.TextItem)
+    ]
+    s.plot_widget.setXRange(110.0, 230.0, padding=0)
+    xr_before = s.plot_widget.viewRange()[0]
+
+    s.allele_labels_btn.setChecked(True)
+    assert list(s.plot_widget.plotItem.listDataItems()) == curves_before
+    labels_on = [
+        item for item in s.plot_widget.plotItem.items
+        if isinstance(item, fq.TextItem)
+    ]
+    assert labels_on == labels_before
+    assert _peak_label_texts(s.plot_widget) == [
+        'D3S1358:14', '155.25', 'FGA:21', 'ILS 100'
+    ]
+    assert s.plot_widget.viewRange()[0] == pytest.approx(xr_before)
+
+    s.allele_labels_btn.setChecked(False)
+    assert list(s.plot_widget.plotItem.listDataItems()) == curves_before
+    assert _peak_label_texts(s.plot_widget) == [
+        '120.50', '155.25', '210.00', '100.00'
+    ]
+    assert s.plot_widget.viewRange()[0] == pytest.approx(xr_before)
+
+    # Split mode: toggling also updates existing TextItems in place
+    s.split_view_btn.setChecked(True)
+    split_curves_before = list(s.split_plot.plotItem.listDataItems())
+    split_labels_before = [
+        item for item in s.split_plot.plotItem.items
+        if isinstance(item, fq.TextItem)
+    ]
+    s.allele_labels_btn.setChecked(False)
+    assert list(s.split_plot.plotItem.listDataItems()) == split_curves_before
+    split_labels_off = [
+        item for item in s.split_plot.plotItem.items
+        if isinstance(item, fq.TextItem)
+    ]
+    assert split_labels_off == split_labels_before
+    assert _peak_label_texts(s.split_plot) == ['120.50', '155.25']
+
+
+def test_allele_labels_toggle_fast_with_many_peaks(main_window):
+    import time
+
+    idx = main_window._load_file(_SAMPLE_HID)
+    s = main_window.file_states[idx]
+    n_peaks = 300
+    s.should_sizecall = True
+    s.size_std = [100, 200, 300, 400]
+    s.x_plot = list(range(len(s.ch[0])))
+    s.peakchannels = fq.array([(i % 5) + 1 for i in range(n_peaks)])
+    s.peakpositions = fq.array([50.0 + i * 2.0 for i in range(n_peaks)])
+    s.peaksizes = fq.array([80.0 + i * 1.25 for i in range(n_peaks)])
+    s.peakheights = fq.array([500.0 + (i % 10) * 50.0 for i in range(n_peaks)])
+    s.peakalleles = [f'M{i % 20}:{10 + i % 15}' for i in range(n_peaks)]
+    main_window.replot(s)
+
+    t0 = time.perf_counter()
+    s.allele_labels_btn.setChecked(True)
+    dt_on = time.perf_counter() - t0
+    texts_on = _peak_label_texts(s.plot_widget)
+    assert len(texts_on) == n_peaks
+    assert texts_on[0] == 'M0:10'
+    assert dt_on < 1.0
+
+    t0 = time.perf_counter()
+    s.allele_labels_btn.setChecked(False)
+    dt_off = time.perf_counter() - t0
+    texts_off = _peak_label_texts(s.plot_widget)
+    assert len(texts_off) == n_peaks
+    assert texts_off[0] == '80.00'
+    assert dt_off < 1.0

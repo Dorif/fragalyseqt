@@ -47,7 +47,7 @@ from scipy.signal import find_peaks
 from scipy.interpolate import splrep, splev
 from numpy.polynomial.polynomial import Polynomial
 from .jbcd import jbcd
-from .ladderalign import align_ils_peaks, extra_ladder_band_peaks
+from .ladderalign import align_ils_peaks
 # Using FileDialog and SpinBox from pyqtgraph to prevent some possible problems
 # for macOS users and to allow more fine variable setting.
 from pyqtgraph import (PlotWidget, FileDialog, SpinBox, ComboBox, TableWidget,
@@ -298,6 +298,8 @@ class FileState:
         self.split_view_btn = None
         self.allele_labels_btn = None
         self.split_scrollbar = None
+        # Cached peak TextItems per plot widget for fast in-place label toggle
+        self._peak_label_cache = {}
 
 
 class Ui_MainWindow(object):
@@ -1662,8 +1664,6 @@ class Ui_MainWindow(object):
                     if (int(npisnan(aligned_r).sum())
                             < int(npisnan(aligned_dp).sum())):
                         aligned_dp = aligned_r
-                        all_refined = refined_r
-                        all_heights = heights_r
                         ILSP = ILSP_r
                         h, w, p = hr, wr, pr
 
@@ -1687,25 +1687,6 @@ class Ui_MainWindow(object):
                 # non-anchor peak whose interpolated size happens to fall
                 # within ±0.5 nt of a ladder size.
                 s.ladder_peaks_dp = array(ladder_peaks, dtype=float)
-
-                # Advisory (root-cause "D"): if the lane clearly contains many
-                # more evenly-spaced ladder peaks than the selected definition,
-                # the user likely picked an interior sub-ladder (e.g. GS600
-                # 60-460) of a longer standard that was actually run.  Alignment
-                # still succeeds, but a fuller definition removes ambiguity.
-                # Non-blocking, emitted once per (tab, standard) pair.
-                _extra = extra_ladder_band_peaks(all_refined, all_heights,
-                                                 s.size_std)
-                if _extra >= max(4, n_expected // 4):
-                    _hint_key = (s.ILS.currentText(), int(n_expected))
-                    if getattr(s, '_subladder_hint', None) != _hint_key:
-                        s._subladder_hint = _hint_key
-                        print(
-                            f"[FragalyseQt] ILS '{s.ILS.currentText()}': "
-                            f"~{_extra} extra ladder-band peaks beyond the "
-                            f"{n_expected}-fragment definition — the run may "
-                            f"contain a longer standard; a fuller definition "
-                            f"may improve sizing.")
 
                 if 'spline' in Sizing_Method:
                     spline_degree = set_spl_dgr(Sizing_Method)
@@ -1820,7 +1801,7 @@ class Ui_MainWindow(object):
                 s.allele_labels_btn.blockSignals(True)
                 s.allele_labels_btn.setChecked(enabled)
                 s.allele_labels_btn.blockSignals(False)
-            self.replot(s)
+            self._update_peak_labels(s)
 
     def _set_split_view(self, enabled, source_btn=None):
         self._split_view = enabled
@@ -1839,49 +1820,160 @@ class Ui_MainWindow(object):
                 s.allele_labels_btn.blockSignals(False)
             self.replot(s)
 
+    def _get_peak_label_font(self):
+        font = getattr(self, '_peak_label_font', None)
+        if font is None:
+            from pyqtgraph.Qt.QtGui import QFont as _QFont
+            font = _QFont()
+            font.setPointSize(8)
+            self._peak_label_font = font
+        return font
+
+    @staticmethod
+    def _peak_label_signature(s, sized, channels):
+        return (
+            id(s.peakchannels), len(s.peakchannels),
+            id(s.peaksizes), len(s.peaksizes),
+            tuple(s.peakalleles),
+            bool(sized),
+            frozenset(channels),
+        )
+
+    @staticmethod
+    def _clear_peak_label_cache(s, pw):
+        cache = getattr(s, '_peak_label_cache', None)
+        if cache is not None:
+            cache.pop(pw, None)
+
     def _add_peak_labels(self, pw, s, sized, channels):
         # Angled 45° upward-right labels anchored at each visible peak tip.
         # OFF -> peak size; ON -> allele if available, otherwise peak size.
+        cache = getattr(s, '_peak_label_cache', None)
+        if cache is None:
+            cache = {}
+            s._peak_label_cache = cache
+        sig = self._peak_label_signature(s, sized, channels)
+        entries = []
         if not channels or len(s.peakchannels) == 0:
+            cache[pw] = {'signature': sig, 'entries': entries}
             return
-        from pyqtgraph.Qt.QtGui import QFont as _QFont
-        _label_font = _QFont()
-        _label_font.setPointSize(8)
+        label_font = self._get_peak_label_font()
         show_alleles = self._show_alleles
         n_sizes = len(s.peaksizes)
         n_alleles = len(s.peakalleles)
-        for j in range(len(s.peakchannels)):
-            if int(s.peakchannels[j]) not in channels:
-                continue
-            allele = s.peakalleles[j] if j < n_alleles else ''
-            if allele == 'OL':
-                continue
-            has_sz = sized and j < n_sizes
-            sz = float(s.peaksizes[j]) if has_sz else 0.0
-            valid_sz = has_sz and not npisnan(sz) and sz > 0
-            if show_alleles:
+        was_enabled = pw.updatesEnabled()
+        pw.setUpdatesEnabled(False)
+        try:
+            for j in range(len(s.peakchannels)):
+                if int(s.peakchannels[j]) not in channels:
+                    continue
+                allele = s.peakalleles[j] if j < n_alleles else ''
+                if allele == 'OL':
+                    continue
+                has_sz = sized and j < n_sizes
+                sz = float(s.peaksizes[j]) if has_sz else 0.0
+                valid_sz = has_sz and not npisnan(sz) and sz > 0
+                size_label = f'{sz:.2f}' if valid_sz else ''
                 if allele == 'ILS':
-                    label = f'ILS {sz:.0f}' if valid_sz else 'ILS'
+                    allele_label = f'ILS {sz:.0f}' if valid_sz else 'ILS'
                 elif allele:
-                    label = allele
-                elif valid_sz:
-                    label = f'{sz:.2f}'
+                    allele_label = allele
                 else:
+                    allele_label = size_label
+                if not size_label and not allele_label:
                     continue
+                label = allele_label if show_alleles else size_label
+                x_pos = sz if valid_sz else float(s.peakpositions[j])
+                y_pos = float(s.peakheights[j])
+                ti = None
+                if label:
+                    ti = TextItem(text=label, color=(30, 30, 30),
+                                  anchor=(0, 1))
+                    ti.setAngle(45)
+                    ti.setFont(label_font)
+                    ti.setPos(x_pos, y_pos)
+                    # ignoreBounds=True prevents O(N^2) ViewBox auto-range
+                    # recalculations when adding or clearing many labels.
+                    pw.addItem(ti, ignoreBounds=True)
+                entries.append([
+                    ti, x_pos, y_pos, size_label, allele_label, label,
+                ])
+        finally:
+            pw.setUpdatesEnabled(was_enabled)
+        cache[pw] = {'signature': sig, 'entries': entries}
+
+    def _update_peak_labels(self, s):
+        # Fast path for toggling "Show alleles": update existing TextItems in
+        # place without clearing the plot or redrawing fluorescence curves.
+        if self._split_view and s.split_plot is not None:
+            pw = s.split_plot
+            if not s.ch or not s.dyerange or len(s.x_plot) == 0:
+                return
+            i = s.split_channel_idx % len(s.dyerange)
+            channels = (
+                {i + 1} if (i < len(s.ch) and len(s.ch[i]) > 0) else set()
+            )
+            sized = s.should_sizecall or len(s.peaksizes) > 0
+        else:
+            pw = s.plot_widget
+            if pw is None:
+                return
+            if s.readonly:
+                if not s.ch or len(s.x_plot) == 0:
+                    return
+                channels = {
+                    i + 1 for i in s.dyerange
+                    if s.show_channels[i] and i < len(s.ch) and len(s.ch[i])
+                }
+                sized = s.should_sizecall or len(s.peaksizes) > 0
             else:
-                if valid_sz:
-                    label = f'{sz:.2f}'
-                else:
-                    continue
-            if not label:
+                channels = {
+                    i + 1 for i in s.dyerange if s.show_channels[i]
+                }
+                sized = s.should_sizecall or len(s.peaksizes) > 0
+
+        cache = getattr(s, '_peak_label_cache', None)
+        cached = cache.get(pw) if cache is not None else None
+        sig = self._peak_label_signature(s, sized, channels)
+        if cached is None or cached['signature'] != sig:
+            self.replot(s)
+            return
+
+        show_alleles = self._show_alleles
+        entries = cached['entries']
+        needs_rebuild = False
+        for entry in entries:
+            ti, _x, _y, size_label, allele_label, cur_label = entry
+            new_label = allele_label if show_alleles else size_label
+            if new_label == cur_label:
                 continue
-            x_pos = sz if valid_sz else float(s.peakpositions[j])
-            y_pos = float(s.peakheights[j])
-            ti = TextItem(text=label, color=(30, 30, 30), anchor=(0, 1))
-            ti.setAngle(45)
-            ti.setFont(_label_font)
-            ti.setPos(x_pos, y_pos)
-            pw.addItem(ti)
+            if (ti is None) != (not new_label):
+                needs_rebuild = True
+                break
+
+        if needs_rebuild:
+            was_enabled = pw.updatesEnabled()
+            pw.setUpdatesEnabled(False)
+            try:
+                for entry in entries:
+                    if entry[0] is not None:
+                        pw.removeItem(entry[0])
+                self._add_peak_labels(pw, s, sized, channels)
+            finally:
+                pw.setUpdatesEnabled(was_enabled)
+            return
+
+        was_enabled = pw.updatesEnabled()
+        pw.setUpdatesEnabled(False)
+        try:
+            for entry in entries:
+                ti, _x, _y, size_label, allele_label, cur_label = entry
+                new_label = allele_label if show_alleles else size_label
+                if new_label != cur_label:
+                    ti.setText(new_label)
+                    entry[5] = new_label
+        finally:
+            pw.setUpdatesEnabled(was_enabled)
 
     def replot(self, state=None):
         s = state if state is not None else self._state
@@ -1890,6 +1982,7 @@ class Ui_MainWindow(object):
         # --- Split-channel view ---
         if self._split_view and s.split_plot is not None:
             pw = s.split_plot
+            self._clear_peak_label_cache(s, pw)
             pw.clear()
             pw.plotItem.setLimits(xMin=None, xMax=None, yMin=None, yMax=None)
             if not s.ch or not s.dyerange or len(s.x_plot) == 0:
@@ -1923,6 +2016,7 @@ class Ui_MainWindow(object):
                 self._add_peak_labels(pw, s, sized, {i + 1})
             return
         if s.readonly:
+            self._clear_peak_label_cache(s, s.plot_widget)
             s.plot_widget.clear()
             s.plot_widget.plotItem.setLimits(xMin=None, xMax=None, yMin=None,
                                              yMax=None)
@@ -1953,6 +2047,7 @@ class Ui_MainWindow(object):
             ro_sized = s.should_sizecall or len(s.peaksizes) > 0
             self._add_peak_labels(s.plot_widget, s, ro_sized, visible_chs)
             return
+        self._clear_peak_label_cache(s, s.plot_widget)
         s.plot_widget.clear()
         s.plot_widget.plotItem.setLimits(xMin=None, xMax=None, yMin=None,
                                          yMax=None)
