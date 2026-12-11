@@ -1304,6 +1304,17 @@ class Ui_MainWindow(object):
     # Named analysis-settings profiles
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _find_profile_combo_index(combo, profile_name) -> int:
+        idx = combo.findData(profile_name)
+        if idx < 0 and isinstance(profile_name, str):
+            cf = profile_name.casefold()
+            for i in range(combo.count()):
+                data = combo.itemData(i)
+                if isinstance(data, str) and data.casefold() == cf:
+                    return i
+        return idx
+
     def _populate_profile_combo(self, combo, selected_name=None):
         rows = self._get_db().get_analysis_profile_list()
         default_label = ifacemsg.get(
@@ -1315,14 +1326,7 @@ class Ui_MainWindow(object):
             for row in rows:
                 combo.addItem(row['name'], row['name'])
             target = selected_name or DEFAULT_PROFILE_NAME
-            idx = combo.findData(target)
-            if idx < 0 and isinstance(target, str):
-                cf = target.casefold()
-                for i in range(combo.count()):
-                    data = combo.itemData(i)
-                    if isinstance(data, str) and data.casefold() == cf:
-                        idx = i
-                        break
+            idx = self._find_profile_combo_index(combo, target)
             combo.setCurrentIndex(idx if idx >= 0 else 0)
         finally:
             combo.blockSignals(False)
@@ -2593,6 +2597,10 @@ class Ui_MainWindow(object):
     # samples are only being measured for fragment size).
         want_sizing = (source.sizecall.isChecked()
                        or len(source.peaksizes) > 0)
+        selected_profile = (
+            source.profile_combo.currentData()
+            if source.profile_combo is not None else None
+        )
         params = {
             'height': source.getheight.value(),
             'width': source.getwidth.value(),
@@ -2607,6 +2615,7 @@ class Ui_MainWindow(object):
             'allele_min_height': source.allele_min_height.value(),
             'homo_min_height': source.homo_min_height.value(),
             'channels': list(source.show_channels),
+            'profile': selected_profile,
         }
         current_idx = self.file_tab.currentIndex()
     # Batch mode: a failing tab must not abort the run, and a sizing error
@@ -2667,6 +2676,18 @@ class Ui_MainWindow(object):
                 w.blockSignals(False)
             for cb in t.hidech:
                 cb.blockSignals(False)
+        profile_name = params.get('profile')
+        if profile_name is not None and t.profile_combo is not None:
+            idx = self._find_profile_combo_index(t.profile_combo, profile_name)
+            if idx >= 0:
+                t.profile_combo.blockSignals(True)
+                try:
+                    t.profile_combo.setCurrentIndex(idx)
+                finally:
+                    t.profile_combo.blockSignals(False)
+            else:
+                self._populate_profile_combo(
+                    t.profile_combo, selected_name=profile_name)
 
     def setbcd(self):
         s = self._state

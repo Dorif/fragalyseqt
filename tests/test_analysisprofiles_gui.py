@@ -363,3 +363,92 @@ def test_readonly_tab_disables_profile_controls(isolated_window):
     win._disable_tab_controls(st)
     assert st.profile_combo.isEnabled() is False
     assert st.save_profile_btn.isEnabled() is False
+
+
+def test_batch_process_selects_active_profile_in_all_tabs(isolated_window):
+    win = isolated_window
+    save_analysis_profile(
+        win._db,
+        'BatchProfile',
+        {
+            'min_height': 320,
+            'min_width': 5,
+            'min_prominence': 190,
+            'halfwindow_width': 20,
+            'peak_window': 65,
+            'baseline_correction': True,
+            'size_standard': 'GS500LIZ',
+            'sizing_method': 'Cubic spline sizing',
+            'panel': '',
+            'allele_min_height': 250,
+            'homo_min_height': 450,
+            'size_call': False,
+        },
+        created_by='tester',
+    )
+
+    tab1 = _add_synthetic_tab(win, 's1.fsa')
+    tab2 = _add_synthetic_tab(win, 's2.fsa')
+    tab3 = _add_synthetic_tab(win, 's3.fsa')
+    ro_tab = _add_synthetic_tab(win, 'ro.fsa')
+    ro_tab.readonly = True
+    win._disable_tab_controls(ro_tab)
+
+    # Simulate a tab whose dropdown predates a newly saved profile.
+    save_analysis_profile(
+        win._db,
+        'LateProfile',
+        {
+            'min_height': 410,
+            'baseline_correction': False,
+            'size_call': False,
+        },
+        created_by='tester',
+    )
+    win._populate_profile_combo(
+        tab1.profile_combo, selected_name=DEFAULT_PROFILE_NAME)
+
+    win.file_tab.setCurrentIndex(0)
+    idx = tab1.profile_combo.findData('BatchProfile')
+    assert idx > 0
+    tab1.profile_combo.setCurrentIndex(idx)
+
+    assert tab2.profile_combo.currentData() == DEFAULT_PROFILE_NAME
+    assert tab3.profile_combo.currentData() == DEFAULT_PROFILE_NAME
+
+    tab1.batch_btn.click()
+
+    for tab in (tab1, tab2, tab3):
+        assert tab.profile_combo.currentData() == 'BatchProfile'
+        assert tab.profile_combo.currentText() == 'BatchProfile'
+        assert int(round(tab.getheight.value())) == 320
+        assert int(round(tab.getwidth.value())) == 5
+        assert int(round(tab.getprominence.value())) == 190
+        assert int(round(tab.gethalfwin.value())) == 20
+        assert int(round(tab.getpkwlen.value())) == 65
+        assert tab.bcd.isChecked() is True
+        assert tab.do_BCD is True
+        assert int(round(tab.allele_min_height.value())) == 250
+        assert int(round(tab.homo_min_height.value())) == 450
+
+    # Read-only tab must stay untouched.
+    assert ro_tab.profile_combo.currentData() == DEFAULT_PROFILE_NAME
+
+    # Profile missing from a target tab's combo gets populated and selected.
+    late_idx = tab1.profile_combo.findData('LateProfile')
+    assert late_idx > 0
+    assert tab2.profile_combo.findData('LateProfile') == -1
+    tab1.profile_combo.setCurrentIndex(late_idx)
+    win.process_whole_batch()
+    for tab in (tab1, tab2, tab3):
+        assert tab.profile_combo.currentData() == 'LateProfile'
+        assert int(round(tab.getheight.value())) == 410
+
+    # Switching back to Default and batch-processing resets other tabs too.
+    tab1.profile_combo.setCurrentIndex(0)
+    win.process_whole_batch()
+    for tab in (tab1, tab2, tab3):
+        assert tab.profile_combo.currentData() == DEFAULT_PROFILE_NAME
+        assert int(round(tab.getheight.value())) == (
+            DEFAULT_ANALYSIS_PARAMS['min_height'])
+
