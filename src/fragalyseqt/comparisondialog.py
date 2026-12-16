@@ -13,6 +13,8 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with FragalyseQt. If not, see <https://www.gnu.org/licenses/>.
 
+from __future__ import annotations
+
 from math import isfinite, floor, log10
 from os.path import isdir, join, dirname
 from os import listdir

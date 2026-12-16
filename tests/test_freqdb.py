@@ -334,10 +334,14 @@ def test_bundled_mutation_rates_cover_shipped_markers(tmp_path):
     assert 'AABB' in mt.name
     assert 'STRidER' not in mt.name
     assert mt.version == '2025'
-    source_ids = {s.get('id') for s in (mt.sources or [])}
+    sources_by_id = {s.get('id'): s for s in (mt.sources or [])}
     for sid in ('AABB-2025', 'Becker-2007', 'Dauber-2012', 'Lu-2012',
-                'Turrina-2015', 'Jin-2016', 'Huang-2021', 'Dawid-2002'):
-        assert sid in source_ids
+                'Turrina-2015', 'Jin-2016', 'Huang-2021', 'Dawid-2002',
+                'Kling-2014', 'Jeffreys-1946', 'Ohta-1973', 'Moran-1975'):
+        assert sid in sources_by_id
+    assert sources_by_id['Becker-2007']['doi'] == '10.1016/j.fsigen.2007.04.001'
+    assert sources_by_id['Dawid-2002']['doi'] == '10.1111/1467-9469.00307'
+    assert '731-733' in sources_by_id['Turrina-2015']['citation']
 
     # Authoritative AABB 2025 core loci
     spec_fga = get_locus_mutation_spec(mt, 'FGA')

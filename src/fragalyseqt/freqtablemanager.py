@@ -13,6 +13,8 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with FragalyseQt. If not, see <https://www.gnu.org/licenses/>.
 
+from __future__ import annotations
+
 from os import listdir
 from os.path import isdir, join, splitext, basename, dirname
 from pyqtgraph.Qt.QtWidgets import (QDialog, QHBoxLayout, QVBoxLayout, QLabel,
