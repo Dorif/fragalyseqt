@@ -13,8 +13,8 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with FragalyseQt. If not, see <https://www.gnu.org/licenses/>.
 
-from threading import Thread
-from http.server import HTTPServer, BaseHTTPRequestHandler
+from threading import Event, Lock, Thread, current_thread
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from xml.etree.ElementTree import tostring, Element, SubElement
 from .safexml import fromstring, XMLSecurityError
 from hmac import compare_digest
@@ -143,10 +143,12 @@ def parse_envelope(data):
 
 
 class _SOAPHandler(BaseHTTPRequestHandler):
-    # Class-level references set by SOAPServerThread before serve_forever()
+    # Defaults for direct test instantiation; SOAPServerThread creates a
+    # per-instance subclass so concurrent servers never clobber each other.
     bridge = None
     token = None
     wsdl = None
+    timeout = 30
 
     def log_message(self, fmt, *args):
         pass  # suppress per-request console output
@@ -625,28 +627,84 @@ class _SOAPHandler(BaseHTTPRequestHandler):
             SubElement(loc, f'{_F}note').text = locus.note
 
 
+class _SOAPHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
 class SOAPServerThread(Thread):
-    def __init__(self, bridge, host='127.0.0.1', port=8742, token=None):
+    def __init__(self, bridge, host='127.0.0.1', port=8742, token=None,
+                 request_timeout=30):
         super().__init__(daemon=True, name='SOAPServerThread')
         self._bridge = bridge
         self._host = host
         self._port = port
         self._token = token or None
+        self._request_timeout = request_timeout
+        self._lock = Lock()
+        self._stop_requested = Event()
+        self._ready = Event()
+        self._start_error = None
         self._server = None
         wsdl_path = join(dirname(__file__), 'soap_service.wsdl')
         with open(wsdl_path, 'rb') as f:
             self._wsdl = f.read()
 
-    def run(self):
-        _SOAPHandler.bridge = self._bridge
-        _SOAPHandler.token = self._token
-        _SOAPHandler.wsdl = self._wsdl
-        self._server = HTTPServer((self._host, self._port), _SOAPHandler)
-        self._server.serve_forever(poll_interval=0.1)
+    @property
+    def server_address(self):
+        with self._lock:
+            return (self._server.server_address
+                    if self._server is not None else None)
 
-    def stop(self):
-        srv = self._server
-        self._server = None
+    def wait_ready(self, timeout=5.0) -> bool:
+        if not self._ready.wait(timeout):
+            return False
+        if self._start_error is not None:
+            raise self._start_error
+        return self._server is not None
+
+    def run(self):
+        handler_cls = type(
+            '_BoundSOAPHandler',
+            (_SOAPHandler,),
+            {
+                'bridge': self._bridge,
+                'token': self._token,
+                'wsdl': self._wsdl,
+                'timeout': self._request_timeout,
+            },
+        )
+        srv = None
+        try:
+            with self._lock:
+                if self._stop_requested.is_set():
+                    self._ready.set()
+                    return
+                srv = _SOAPHTTPServer((self._host, self._port), handler_cls)
+                self._server = srv
+            self._ready.set()
+            srv.serve_forever(poll_interval=0.1)
+        except Exception as exc:
+            self._start_error = exc
+            self._ready.set()
+        finally:
+            with self._lock:
+                if self._server is srv:
+                    self._server = None
+            if srv is not None:
+                try:
+                    srv.server_close()
+                except Exception:
+                    pass
+
+    def stop(self, timeout=5.0):
+        self._stop_requested.set()
+        if self.ident is not None:
+            self._ready.wait(timeout)
+        with self._lock:
+            srv = self._server
         if srv is not None:
             srv.shutdown()
             srv.server_close()
+        if self.ident is not None and current_thread() is not self:
+            self.join(timeout=timeout)

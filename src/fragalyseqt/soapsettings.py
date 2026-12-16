@@ -14,15 +14,18 @@
 # along with FragalyseQt. If not, see <https://www.gnu.org/licenses/>.
 
 from json import load as json_load, dump as json_dump
-from os import (O_CREAT, O_TRUNC, O_WRONLY, chmod, fdopen, makedirs,
-                name as _os_name, open as _os_open)
+from os import (chmod, fdopen, makedirs, name as _os_name,
+                replace as os_replace, unlink)
 from os.path import join, isfile
+from tempfile import mkstemp
+from threading import RLock
 from platformdirs import user_data_dir
 from pyqtgraph.Qt.QtWidgets import (QDialog, QFormLayout, QSpinBox, QCheckBox,
                                     QLineEdit, QDialogButtonBox)
 
 _USER_DATA = user_data_dir('fragalyseqt', appauthor=False)
 _SETTINGS_FILE = join(_USER_DATA, 'soap_settings.json')
+_SETTINGS_LOCK = RLock()
 
 _DEFAULTS = {
     'enabled': False,
@@ -34,25 +37,35 @@ _DEFAULTS = {
 
 
 def load_soap_settings():
-    if isfile(_SETTINGS_FILE):
-        try:
-            with open(_SETTINGS_FILE) as f:
-                return {**_DEFAULTS, **json_load(f)}
-        except Exception:
-            pass
-    return dict(_DEFAULTS)
+    with _SETTINGS_LOCK:
+        if isfile(_SETTINGS_FILE):
+            try:
+                with open(_SETTINGS_FILE, encoding='utf-8') as f:
+                    return {**_DEFAULTS, **json_load(f)}
+            except Exception:
+                pass
+        return dict(_DEFAULTS)
 
 
 def save_soap_settings(settings):
-    makedirs(_USER_DATA, exist_ok=True)
-    if _os_name == 'posix':
-        fd = _os_open(_SETTINGS_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0o600)
-        with fdopen(fd, 'w', encoding='utf-8') as f:
-            json_dump(settings, f, indent=2)
-        chmod(_SETTINGS_FILE, 0o600)
-    else:
-        with open(_SETTINGS_FILE, 'w', encoding='utf-8') as f:
-            json_dump(settings, f, indent=2)
+    with _SETTINGS_LOCK:
+        makedirs(_USER_DATA, exist_ok=True)
+        fd, tmp_path = mkstemp(
+            dir=_USER_DATA, prefix='.soap_settings_', suffix='.tmp')
+        try:
+            with fdopen(fd, 'w', encoding='utf-8') as f:
+                json_dump(settings, f, indent=2)
+                f.flush()
+            if _os_name == 'posix':
+                chmod(tmp_path, 0o600)
+            os_replace(tmp_path, _SETTINGS_FILE)
+            tmp_path = None
+        finally:
+            if tmp_path is not None:
+                try:
+                    unlink(tmp_path)
+                except OSError:
+                    pass
 
 
 class SOAPSettingsDialog(QDialog):

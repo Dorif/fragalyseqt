@@ -25,6 +25,10 @@ class FragalyseApp(QMainWindow, fragalyseqt_ui.Ui_MainWindow):
         super(FragalyseApp, self).__init__(parent)
         self.setupUi(self)
 
+    def closeEvent(self, event):
+        self.shutdown_resources()
+        super(FragalyseApp, self).closeEvent(event)
+
 
 def configure_application(app):
     """Identify the application to the desktop environment.

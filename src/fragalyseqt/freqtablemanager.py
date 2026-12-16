@@ -30,9 +30,7 @@ from .freqdb import (load_freq_table, import_freq_csv, import_freq_fam,
                      update_strider_offline, STRIDER_FREQ_XML_URL,
                      load_mutation_rate_table, list_mutation_rate_tables,
                      load_bundled_mutation_rates,
-                     update_mutation_rates_offline,
-                     update_mutation_rates_online,
-                     DEFAULT_MUTATION_RATES_URL,)
+                     update_mutation_rates_offline,)
 from .boxes import msgbox
 
 
@@ -169,11 +167,7 @@ class FreqTableManagerDialog(QDialog):
         mut_off_btn = QPushButton(
             self._t('mut_import_offline', 'Import Mutation Rates'))
         mut_off_btn.clicked.connect(self._import_mutation_offline)
-        mut_on_btn = QPushButton(
-            self._t('mut_update_online', 'Update Mutation Rates Online'))
-        mut_on_btn.clicked.connect(self._update_mutation_online)
         mut_actions.addWidget(mut_off_btn)
-        mut_actions.addWidget(mut_on_btn)
         mut_actions.addStretch()
         mut_vbox.addLayout(mut_actions)
 
@@ -354,28 +348,6 @@ class FreqTableManagerDialog(QDialog):
         name = dlg.textValue().strip()
         try:
             mt = update_mutation_rates_offline(path, self._mrdir, name=name)
-            self._load_mutation_tables()
-            msg = self._t(
-                'mut_updated_msg',
-                'Mutation rates saved: {name} ({n} markers).',
-            ).format(name=mt.name, n=len(mt.markers))
-            msgbox(title, msg, 0)
-        except Exception as exc:
-            msgbox(title, str(exc), 2)
-
-    def _update_mutation_online(self):
-        title = self._t('mut_update_online', 'Update Mutation Rates Online')
-        dlg = QInputDialog(self)
-        dlg.setWindowTitle(title)
-        dlg.setLabelText('Mutation rates URL (JSON / XML / CSV / .fam):')
-        dlg.setTextValue(DEFAULT_MUTATION_RATES_URL)
-        if not dlg.exec():
-            return
-        url = dlg.textValue().strip()
-        if not url:
-            return
-        try:
-            mt = update_mutation_rates_online(self._mrdir, url=url)
             self._load_mutation_tables()
             msg = self._t(
                 'mut_updated_msg',

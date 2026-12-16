@@ -27,8 +27,9 @@ from __future__ import annotations
 from csv import DictReader, Sniffer
 from dataclasses import dataclass, asdict
 from json import load as json_load, dump as json_dump
-from os import makedirs, listdir
+from os import makedirs, listdir, replace as os_replace, unlink
 from os.path import isdir, join, dirname
+from tempfile import NamedTemporaryFile
 
 _TABLE_VERSION = 1
 _DEFAULT_THETA = 0.01
@@ -36,11 +37,6 @@ _DEFAULT_MIN_FREQ = 0.01
 
 STRIDER_FREQ_XML_URL = 'https://strider.online/frequencies/xml'
 STRIDER_FREQ_CSV_URL = 'https://strider.online/frequencies/csv'
-DEFAULT_MUTATION_RATES_URL = (
-    'https://raw.githubusercontent.com/Dorif/fragalyseqt/'
-    'master/src/fragalyseqt/mutationrates/'
-    'AABB_2025_Literature_Autosomal_STR.json'
-)
 
 
 @dataclass
@@ -363,8 +359,30 @@ def _is_gm_format(path: str) -> bool:
         return False
 
 
+def _atomic_write_json(path: str, payload: dict) -> None:
+    """Write *payload* to *path* atomically via a same-directory temp file."""
+    parent = dirname(path) or '.'
+    makedirs(parent, exist_ok=True)
+    tmp_path = None
+    try:
+        with NamedTemporaryFile(
+            mode='w', encoding='utf-8', dir=parent,
+            prefix='.tmp_', suffix='.json', delete=False,
+        ) as fh:
+            tmp_path = fh.name
+            json_dump(payload, fh, indent=2, ensure_ascii=False)
+            fh.flush()
+        os_replace(tmp_path, path)
+        tmp_path = None
+    finally:
+        if tmp_path is not None:
+            try:
+                unlink(tmp_path)
+            except OSError:
+                pass
+
+
 def save_freq_table(table: FrequencyTable, path: str) -> None:
-    makedirs(dirname(path) or '.', exist_ok=True)
     payload = {'_version': _TABLE_VERSION}
     d = asdict(table)
     if not d.get('sample_sizes'):
@@ -372,8 +390,7 @@ def save_freq_table(table: FrequencyTable, path: str) -> None:
     if not d.get('source_version'):
         d.pop('source_version', None)
     payload.update(d)
-    with open(path, 'w', encoding='utf-8') as fh:
-        json_dump(payload, fh, indent=2, ensure_ascii=False)
+    _atomic_write_json(path, payload)
 
 
 def load_freq_table(path: str) -> FrequencyTable:
@@ -842,7 +859,7 @@ def update_strider_offline(
     return tables
 
 # ---------------------------------------------------------------------------
-# Mutation rate tables (bundled JSON, Familias .fam, CSV/TSV, XML, online)
+# Mutation rate tables (bundled JSON, Familias .fam, CSV/TSV, XML)
 # ---------------------------------------------------------------------------
 
 
@@ -876,8 +893,7 @@ def save_mutation_rate_table(table: MutationRateTable, path: str) -> None:
     }
     if table.sources:
         payload['sources'] = table.sources
-    with open(path, 'w', encoding='utf-8') as fh:
-        json_dump(payload, fh, indent=2, ensure_ascii=False)
+    _atomic_write_json(path, payload)
 
 
 def parse_mutation_rate_json_data(
@@ -1370,23 +1386,5 @@ def update_mutation_rates_offline(
         name: str = '',
 ) -> MutationRateTable:
     table = import_mutation_rates_file(path, name=name)
-    _save_imported_mutation_table(table, mutationrates_dir)
-    return table
-
-
-def update_mutation_rates_online(
-        mutationrates_dir: str,
-        url: str = DEFAULT_MUTATION_RATES_URL,
-        name: str = '',
-        timeout: float = 25.0,
-) -> MutationRateTable:
-    payload = _fetch_http_bytes(url, timeout=timeout)
-    table = parse_mutation_rates_payload(
-        payload,
-        name=(name or '').strip() or 'Online Mutation Rates',
-        filename_hint=url,
-    )
-    if (name or '').strip():
-        table.name = name.strip()
     _save_imported_mutation_table(table, mutationrates_dir)
     return table

@@ -451,14 +451,13 @@ def test_bundled_mutation_rates_cover_shipped_markers(tmp_path):
     assert re_d8.source == spec_d8.source
 
 
-def test_mutation_rates_import_csv_xml_json_and_online(tmp_path):
+def test_mutation_rates_import_csv_xml_json_and_offline(tmp_path):
     from fragalyseqt.freqdb import (
         parse_mutation_rates_csv_text,
         parse_mutation_rates_xml_bytes,
         save_mutation_rate_table,
         load_mutation_rate_table,
         update_mutation_rates_offline,
-        update_mutation_rates_online,
         get_locus_mutation_spec,
     )
     csv_txt = (
@@ -491,44 +490,10 @@ def test_mutation_rates_import_csv_xml_json_and_online(tmp_path):
     update_mutation_rates_offline(str(csv_file), str(mdir), name='Offline CSV')
     assert (mdir / 'Offline_CSV.json').is_file()
 
-    mdir_online = tmp_path / 'mutdir_online'
-    with pytest.raises(ValueError, match='only http:// and https://'):
-        update_mutation_rates_online(
-            str(mdir_online), url=jpath.as_uri(), name='Online JSON')
-
-    import urllib.request
-    orig_urlopen = urllib.request.urlopen
-    jbytes = jpath.read_bytes()
-
-    class _FakeMutResp:
-        def __init__(self, data: bytes, final_url: str):
-            self._data = data
-            self._url = final_url
-
-        def geturl(self):
-            return self._url
-
-        def read(self, n=-1):
-            return self._data if (n is None or n < 0) else self._data[:n]
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return False
-
-    urllib.request.urlopen = lambda req, timeout=None: _FakeMutResp(
-        jbytes, req.full_url)
-    try:
-        t_on = update_mutation_rates_online(
-            str(mdir_online),
-            url='https://example.org/mut.json',
-            name='Online JSON',
-        )
-    finally:
-        urllib.request.urlopen = orig_urlopen
-    assert t_on.name == 'Online JSON'
-    assert (mdir_online / 'Online_JSON.json').is_file()
+    t_json_off = update_mutation_rates_offline(
+        str(jpath), str(mdir), name='Offline JSON')
+    assert t_json_off.name == 'Offline JSON'
+    assert (mdir / 'Offline_JSON.json').is_file()
 
 
 def test_import_mutation_rates_from_fam(norwegian_fam):

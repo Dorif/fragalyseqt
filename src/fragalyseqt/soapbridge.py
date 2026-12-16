@@ -24,7 +24,7 @@ from os import unlink
 from os.path import splitext
 from re import sub as _re_sub
 from typing import Optional
-from pyqtgraph.Qt.QtCore import QObject, Signal
+from pyqtgraph.Qt.QtCore import QObject, QThread, Qt, Signal
 from .setvar import set_graph_name
 
 
@@ -49,17 +49,17 @@ def _opt_int(value, name: str):
         return None
     try:
         return int(value)
-    except (TypeError, ValueError):
-        raise ValueError(f'Invalid integer value for {name}: {value!r}')
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f'Invalid integer value for {name}: {value!r}') from exc
 
 
 class SOAPBridge(QObject):
     # Thread-safe facade exposing FileState data to the SOAP server thread.
 
-    # Read operations access file_states directly under an RLock (safe after
-    # reanalyse() completes under Python's GIL).  Write operations are
-    # dispatched to the Qt main thread via a queued signal and block until
-    # completion.
+    # All operations that inspect or mutate Qt widgets or FileState instances
+    # are marshalled onto the Qt main thread via a queued signal (executing
+    # directly when already on the bridge's thread to avoid self-deadlock).
+    # Pure database operations rely on the backend's internal RLock.
 
     _dispatch = Signal(object)
 
@@ -68,36 +68,79 @@ class SOAPBridge(QObject):
         self._w = main_window
         self._timeout = timeout
         self._lock = RLock()
-        self._dispatch.connect(self._execute)
+        self._closed = False
+        self._pending_events = set()
+        queued = (getattr(Qt, 'QueuedConnection', None)
+                  or Qt.ConnectionType.QueuedConnection)
+        self._dispatch.connect(self._execute, queued)
 
     def _execute(self, func):
         func()
 
     def set_timeout(self, seconds):
-        self._timeout = seconds
+        with self._lock:
+            self._timeout = seconds
+
+    def shutdown(self):
+        """Reject new cross-thread calls and wake any waiting HTTP workers."""
+        with self._lock:
+            self._closed = True
+            pending = list(self._pending_events)
+        for ev in pending:
+            ev.set()
+
+    def reopen(self):
+        """Allow cross-thread calls again after a server restart."""
+        with self._lock:
+            self._closed = False
 
     def _run_in_main_thread(self, func):
+        if QThread.currentThread() == self.thread():
+            with self._lock:
+                if self._closed:
+                    raise RuntimeError('SOAP bridge is shutting down')
+            return func()
         result = [None]
         error = [None]
+        completed = [False]
         done = Event()
+
+        with self._lock:
+            if self._closed:
+                raise RuntimeError('SOAP bridge is shutting down')
+            timeout = self._timeout
+            self._pending_events.add(done)
 
         def wrapped():
             try:
+                with self._lock:
+                    if self._closed:
+                        error[0] = RuntimeError(
+                            'SOAP bridge is shutting down')
+                        return
                 result[0] = func()
+                completed[0] = True
             except Exception as exc:
                 error[0] = exc
             finally:
                 done.set()
 
-        self._dispatch.emit(wrapped)
-        if not done.wait(self._timeout):
-            raise TimeoutError('Qt main thread did not respond within timeout')
-        if error[0]:
-            raise error[0]
-        return result[0]
+        try:
+            self._dispatch.emit(wrapped)
+            if not done.wait(timeout):
+                raise TimeoutError(
+                    'Qt main thread did not respond within timeout')
+            if error[0] is not None:
+                raise error[0]
+            if not completed[0]:
+                raise RuntimeError('SOAP bridge is shutting down')
+            return result[0]
+        finally:
+            with self._lock:
+                self._pending_events.discard(done)
 
     # ------------------------------------------------------------------
-    # Read operations — called directly from SOAP thread
+    # Read operations — Qt/FileState reads marshalled to Qt main thread
     # ------------------------------------------------------------------
 
     def _get_state(self, session_id):
@@ -107,11 +150,12 @@ class SOAPBridge(QObject):
         return idx, self._w.file_states[idx]
 
     def get_session_list(self):
-        with self._lock:
-            from .localize import localizefq
-            _msg = {}
-            localizefq(_msg)
-            no_panel = _msg.get('nopanel', 'No panel')
+        from .localize import localizefq
+        _msg = {}
+        localizefq(_msg)
+        no_panel = _msg.get('nopanel', 'No panel')
+
+        def _do():
             result = []
             for i, s in enumerate(self._w.file_states):
                 panel_name = s.panel_combo.currentText()
@@ -126,8 +170,10 @@ class SOAPBridge(QObject):
                 })
             return result
 
+        return self._run_in_main_thread(_do)
+
     def get_peak_table(self, session_id):
-        with self._lock:
+        def _do():
             _, s = self._get_state(session_id)
             peaks = []
             for i in range(len(s.peakchannels)):
@@ -152,8 +198,10 @@ class SOAPBridge(QObject):
                 })
             return peaks
 
+        return self._run_in_main_thread(_do)
+
     def get_analysis_params(self, session_id):
-        with self._lock:
+        def _do():
             _, s = self._get_state(session_id)
             return {
                 'min_height': int(round(s.getheight.value())),
@@ -171,10 +219,15 @@ class SOAPBridge(QObject):
                     s.sizecall.isChecked() or len(s.peaksizes) > 0),
             }
 
+        return self._run_in_main_thread(_do)
+
     def export_csv(self, session_id):
-        with self._lock:
+        def _do():
             _, s = self._get_state(session_id)
             header, rows = self._w._build_csv_data(s)
+            return list(header), [list(r) for r in rows]
+
+        header, rows = self._run_in_main_thread(_do)
         buf = StringIO()
         w = csv_writer(buf)
         w.writerow(header)
@@ -210,75 +263,78 @@ class SOAPBridge(QObject):
             raise ValueError('Invalid specimen payload')
 
         rows = []
-        with self._lock:
-            for spec in spec_list:
-                if not isinstance(spec, dict):
-                    raise ValueError(
-                        'Each specimen must be a structured element')
-                sid = _opt_int(spec.get('session_id'), 'session_id')
-                pid = _opt_int(spec.get('profile_id'), 'profile_id')
-                if (sid is None) == (pid is None):
-                    raise ValueError(
-                        'Provide exactly one of session_id or profile_id '
-                        'for each specimen')
-                if sid is not None:
-                    idx, s = self._get_state(sid)
-                    loci_map = extract_loci(s, valid_loci=DDEM_LOCI_09)
-                    default_spec_id = splitext(
-                        self._w.file_tab.tabText(idx))[0]
-                    default_cat = ''
-                else:
-                    db = self._resolve_db_optional(spec.get('database'))
-                    prof = get_profile(db, pid)
-                    loci_map = {}
-                    for call in prof.calls:
-                        loc = to_codis_locus(call.marker, DDEM_LOCI_09)
-                        if loc is None:
-                            continue
-                        alleles = loci_map.setdefault(loc, [])
-                        for val in (call.allele1, call.allele2):
-                            if val and val not in alleles:
-                                alleles.append(val)
-                    for loc, alleles in list(loci_map.items()):
-                        loci_map[loc] = sorted(
-                            alleles, key=_allele_sort_key)[:8]
-                    default_spec_id = prof.name
-                    default_cat = prof.role or ''
+        for spec in spec_list:
+            if not isinstance(spec, dict):
+                raise ValueError(
+                    'Each specimen must be a structured element')
+            sid = _opt_int(spec.get('session_id'), 'session_id')
+            pid = _opt_int(spec.get('profile_id'), 'profile_id')
+            if (sid is None) == (pid is None):
+                raise ValueError(
+                    'Provide exactly one of session_id or profile_id '
+                    'for each specimen')
+            if sid is not None:
+                def _read_session(session_id=sid):
+                    idx, s = self._get_state(session_id)
+                    loci = extract_loci(s, valid_loci=DDEM_LOCI_09)
+                    name = splitext(self._w.file_tab.tabText(idx))[0]
+                    return loci, name
 
-                reading_by = (spec.get('reading_by') or '').strip()
-                reading_dt = (spec.get('reading_dt') or '').strip()
-                if reading_by or reading_dt:
-                    loci_payload = [
-                        {
-                            'name': lname,
-                            'alleles': alleles,
-                            'reading_by': reading_by or submit_user,
-                            'reading_dt': reading_dt or submit_dt,
-                        }
-                        for lname, alleles in loci_map.items()
-                    ]
-                else:
-                    loci_payload = loci_map
+                loci_map, default_spec_id = self._run_in_main_thread(
+                    _read_session)
+                default_cat = ''
+            else:
+                db = self._resolve_db_optional(spec.get('database'))
+                prof = get_profile(db, pid)
+                loci_map = {}
+                for call in prof.calls:
+                    loc = to_codis_locus(call.marker, DDEM_LOCI_09)
+                    if loc is None:
+                        continue
+                    alleles = loci_map.setdefault(loc, [])
+                    for val in (call.allele1, call.allele2):
+                        if val and val not in alleles:
+                            alleles.append(val)
+                for loc, alleles in list(loci_map.items()):
+                    loci_map[loc] = sorted(
+                        alleles, key=_allele_sort_key)[:8]
+                default_spec_id = prof.name
+                default_cat = prof.role or ''
 
-                partial_raw = spec.get('partial')
-                if partial_raw is None or (
-                        isinstance(partial_raw, str)
-                        and not partial_raw.strip()):
-                    partial = None
-                else:
-                    partial = _parse_bool(partial_raw, 'partial')
+            reading_by = (spec.get('reading_by') or '').strip()
+            reading_dt = (spec.get('reading_dt') or '').strip()
+            if reading_by or reading_dt:
+                loci_payload = [
+                    {
+                        'name': lname,
+                        'alleles': alleles,
+                        'reading_by': reading_by or submit_user,
+                        'reading_dt': reading_dt or submit_dt,
+                    }
+                    for lname, alleles in loci_map.items()
+                ]
+            else:
+                loci_payload = loci_map
 
-                rows.append({
-                    'specimen_id': ((spec.get('specimen_id') or '').strip()
-                                    or default_spec_id),
-                    'category': ((spec.get('category') or '').strip()
-                                 or default_cat),
-                    'comment': (spec.get('comment') or '').strip(),
-                    'case_id': (spec.get('case_id') or '').strip(),
-                    'source_id': (spec.get('source_id') or '').strip(),
-                    'partial': partial,
-                    'loci': loci_payload,
-                })
+            partial_raw = spec.get('partial')
+            if partial_raw is None or (
+                    isinstance(partial_raw, str)
+                    and not partial_raw.strip()):
+                partial = None
+            else:
+                partial = _parse_bool(partial_raw, 'partial')
+
+            rows.append({
+                'specimen_id': ((spec.get('specimen_id') or '').strip()
+                                or default_spec_id),
+                'category': ((spec.get('category') or '').strip()
+                             or default_cat),
+                'comment': (spec.get('comment') or '').strip(),
+                'case_id': (spec.get('case_id') or '').strip(),
+                'source_id': (spec.get('source_id') or '').strip(),
+                'partial': partial,
+                'loci': loci_payload,
+            })
 
         return build_ddem_xml(
             rows,
@@ -291,11 +347,13 @@ class SOAPBridge(QObject):
         )
 
     def get_raw_signal(self, session_id, channel):
-        with self._lock:
+        def _do():
             _, s = self._get_state(session_id)
             if not s.ch or channel < 1 or channel > len(s.ch):
                 return []
             return list(s.ch[channel - 1])
+
+        return self._run_in_main_thread(_do)
 
     # ------------------------------------------------------------------
     # Write operations — dispatched to Qt main thread
@@ -435,8 +493,7 @@ class SOAPBridge(QObject):
         # Return names of all panels currently in the library.
         from .panelparser import load_panel_library
         from .fragalyseqt import _PANEL_LIBRARY
-        with self._lock:
-            return list(load_panel_library(_PANEL_LIBRARY).keys())
+        return list(load_panel_library(_PANEL_LIBRARY).keys())
 
     def import_panel(self, panels_name: str, panels_b64: str,
                      bins_name: str = '', bins_b64: str = '',
@@ -482,8 +539,7 @@ class SOAPBridge(QObject):
         return self._run_in_main_thread(_do)
 
     def list_sessions(self) -> list:
-        with self._lock:
-            return self._w._get_db().get_session_list()
+        return self._w._get_db().get_session_list()
 
     def open_session(self, session_id: int) -> dict:
         from .database import verify_session
@@ -535,24 +591,23 @@ class SOAPBridge(QObject):
 
     def list_analysis_profiles(self) -> list:
         from .analysisprofiles import DEFAULT_PROFILE_NAME
-        with self._lock:
-            rows = self._w._get_db().get_analysis_profile_list()
-            result = [{
-                'profile_id': 0,
-                'name': DEFAULT_PROFILE_NAME,
-                'is_default': True,
-                'created_at': '',
-                'created_by': 'system',
-            }]
-            for r in rows:
-                result.append({
-                    'profile_id': r['id'],
-                    'name': r['name'],
-                    'is_default': False,
-                    'created_at': r['created_at'],
-                    'created_by': r['created_by'],
-                })
-            return result
+        rows = self._w._get_db().get_analysis_profile_list()
+        result = [{
+            'profile_id': 0,
+            'name': DEFAULT_PROFILE_NAME,
+            'is_default': True,
+            'created_at': '',
+            'created_by': 'system',
+        }]
+        for r in rows:
+            result.append({
+                'profile_id': r['id'],
+                'name': r['name'],
+                'is_default': False,
+                'created_at': r['created_at'],
+                'created_by': r['created_by'],
+            })
+        return result
 
     def get_analysis_profile(self, profile_id=None, name=None) -> dict:
         from .analysisprofiles import (
@@ -576,25 +631,24 @@ class SOAPBridge(QObject):
                 'created_by': 'system',
                 'params': dict(DEFAULT_ANALYSIS_PARAMS),
             }
-        with self._lock:
-            db = self._w._get_db()
-            if pid is not None:
-                if pid < 0:
-                    raise ValueError(f'Invalid profile_id: {profile_id}')
-                row = db.get_analysis_profile(pid)
-            else:
-                row = db.find_analysis_profile_by_name(clean_name)
-                if row is None:
-                    raise KeyError(
-                        f'Analysis profile not found: {clean_name}')
-            return {
-                'profile_id': row['id'],
-                'name': row['name'],
-                'is_default': False,
-                'created_at': row['created_at'],
-                'created_by': row['created_by'],
-                'params': params_from_row(row),
-            }
+        db = self._w._get_db()
+        if pid is not None:
+            if pid < 0:
+                raise ValueError(f'Invalid profile_id: {profile_id}')
+            row = db.get_analysis_profile(pid)
+        else:
+            row = db.find_analysis_profile_by_name(clean_name)
+            if row is None:
+                raise KeyError(
+                    f'Analysis profile not found: {clean_name}')
+        return {
+            'profile_id': row['id'],
+            'name': row['name'],
+            'is_default': False,
+            'created_at': row['created_at'],
+            'created_by': row['created_by'],
+            'params': params_from_row(row),
+        }
 
     def save_analysis_profile(self, payload: dict) -> dict:
         import getpass
@@ -768,8 +822,11 @@ class SOAPBridge(QObject):
         sid = _opt_int(session_id, 'session_id')
         pid = _opt_int(profile_id, 'profile_id')
         if sid is not None:
-            _, state = self._get_state(sid)
-            return allele_calls_from_state(state)
+            def _read_calls():
+                _, state = self._get_state(sid)
+                return allele_calls_from_state(state)
+
+            return self._run_in_main_thread(_read_calls)
         if pid is not None:
             db = self._resolve_db_optional(database)
             return get_profile(db, pid).calls
@@ -793,20 +850,19 @@ class SOAPBridge(QObject):
         return names
 
     def list_ref_profiles(self, database: str = '') -> list:
-        with self._lock:
-            db = self._resolve_db_optional(database)
-            db_name = (database or '').strip().lower() or 'refprofiles'
-            result = []
-            for p in db.list_reference_profiles():
-                alleles = db.get_reference_alleles(p['id'])
-                result.append({
-                    'id': p['id'],
-                    'name': p['name'],
-                    'role': p['role'] or '',
-                    'n_loci': len(alleles),
-                    'database': db_name,
-                })
-            return result
+        db = self._resolve_db_optional(database)
+        db_name = (database or '').strip().lower() or 'refprofiles'
+        result = []
+        for p in db.list_reference_profiles():
+            alleles = db.get_reference_alleles(p['id'])
+            result.append({
+                'id': p['id'],
+                'name': p['name'],
+                'role': p['role'] or '',
+                'n_loci': len(alleles),
+                'database': db_name,
+            })
+        return result
 
     def import_freq_table(self, file_name: str, content_b64: str,
                           table_name: str) -> str:
@@ -932,24 +988,23 @@ class SOAPBridge(QObject):
 
     def compare_identity(self, params: dict):
         from .comparison import compare_identity
-        with self._lock:
-            calls_q = self._get_calls_soap(
-                params.get('session_id_q'), params.get('profile_id_q'),
-                params.get('database_q'))
-            calls_r = self._get_calls_soap(
-                params.get('session_id_r'), params.get('profile_id_r'),
-                params.get('database_r'))
-            table_name = (params.get('table_name') or '').strip()
-            if not table_name:
-                raise ValueError('table_name is required')
-            table = self._load_freq_table_by_name(table_name)
-            theta_raw = params.get('theta')
-            theta = (float(theta_raw)
-                     if theta_raw is not None and str(theta_raw).strip() != ''
-                     else float(table.theta))
-            theta_source = (params.get('theta_source') or '').strip()
-            return compare_identity(
-                calls_q, calls_r, table, theta, theta_source=theta_source)
+        calls_q = self._get_calls_soap(
+            params.get('session_id_q'), params.get('profile_id_q'),
+            params.get('database_q'))
+        calls_r = self._get_calls_soap(
+            params.get('session_id_r'), params.get('profile_id_r'),
+            params.get('database_r'))
+        table_name = (params.get('table_name') or '').strip()
+        if not table_name:
+            raise ValueError('table_name is required')
+        table = self._load_freq_table_by_name(table_name)
+        theta_raw = params.get('theta')
+        theta = (float(theta_raw)
+                 if theta_raw is not None and str(theta_raw).strip() != ''
+                 else float(table.theta))
+        theta_source = (params.get('theta_source') or '').strip()
+        return compare_identity(
+            calls_q, calls_r, table, theta, theta_source=theta_source)
 
     def export_identity_pdf(self, params: dict) -> str:
         return self._result_to_pdf_b64(self.compare_identity(params))
@@ -961,47 +1016,46 @@ class SOAPBridge(QObject):
         from .comparison import compare_kinship
         from .forensicstats import RELATIONSHIPS
         from .freqdb import load_bundled_mutation_rates
-        with self._lock:
-            calls1 = self._get_calls_soap(
-                params.get('session_id_q'), params.get('profile_id_q'),
-                params.get('database_q'))
-            calls2 = self._get_calls_soap(
-                params.get('session_id_r'), params.get('profile_id_r'),
-                params.get('database_r'))
-            table_name = (params.get('table_name') or '').strip()
-            if not table_name:
-                raise ValueError('table_name is required')
-            table = self._load_freq_table_by_name(table_name)
-            theta_raw = params.get('theta')
-            theta = (float(theta_raw)
-                     if theta_raw is not None and str(theta_raw).strip() != ''
-                     else float(table.theta))
-            theta_source = (params.get('theta_source') or '').strip()
-            rel_name = params.get('relationship') or 'Unrelated'
-            if rel_name not in RELATIONSHIPS:
-                raise ValueError(f'Unknown relationship: {rel_name!r}')
-            acct_raw = params.get('account_mutations')
-            acct_mut = str(acct_raw).strip().lower() in ('1', 'true', 'yes')
-            mut_table = None
-            if acct_mut:
-                mt_name = (params.get('mutation_table') or '').strip()
-                if mt_name.lower() in ('none', 'math', 'smm'):
-                    mut_table = None
-                elif mt_name:
-                    mut_table = self._load_mutation_rate_table_by_name(mt_name)
-                else:
-                    mut_table = load_bundled_mutation_rates()
-            fb_raw = params.get('allow_math_fallback')
-            allow_fb = (True if fb_raw is None or str(fb_raw).strip() == ''
-                        else str(fb_raw).strip().lower()
-                        not in ('0', 'false', 'no'))
-            return compare_kinship(
-                calls1, calls2, table, RELATIONSHIPS[rel_name], theta,
-                account_mutations=acct_mut,
-                mutation_table=mut_table,
-                allow_math_fallback=allow_fb,
-                theta_source=theta_source,
-            )
+        calls1 = self._get_calls_soap(
+            params.get('session_id_q'), params.get('profile_id_q'),
+            params.get('database_q'))
+        calls2 = self._get_calls_soap(
+            params.get('session_id_r'), params.get('profile_id_r'),
+            params.get('database_r'))
+        table_name = (params.get('table_name') or '').strip()
+        if not table_name:
+            raise ValueError('table_name is required')
+        table = self._load_freq_table_by_name(table_name)
+        theta_raw = params.get('theta')
+        theta = (float(theta_raw)
+                 if theta_raw is not None and str(theta_raw).strip() != ''
+                 else float(table.theta))
+        theta_source = (params.get('theta_source') or '').strip()
+        rel_name = params.get('relationship') or 'Unrelated'
+        if rel_name not in RELATIONSHIPS:
+            raise ValueError(f'Unknown relationship: {rel_name!r}')
+        acct_raw = params.get('account_mutations')
+        acct_mut = str(acct_raw).strip().lower() in ('1', 'true', 'yes')
+        mut_table = None
+        if acct_mut:
+            mt_name = (params.get('mutation_table') or '').strip()
+            if mt_name.lower() in ('none', 'math', 'smm'):
+                mut_table = None
+            elif mt_name:
+                mut_table = self._load_mutation_rate_table_by_name(mt_name)
+            else:
+                mut_table = load_bundled_mutation_rates()
+        fb_raw = params.get('allow_math_fallback')
+        allow_fb = (True if fb_raw is None or str(fb_raw).strip() == ''
+                    else str(fb_raw).strip().lower()
+                    not in ('0', 'false', 'no'))
+        return compare_kinship(
+            calls1, calls2, table, RELATIONSHIPS[rel_name], theta,
+            account_mutations=acct_mut,
+            mutation_table=mut_table,
+            allow_math_fallback=allow_fb,
+            theta_source=theta_source,
+        )
 
     def store_ref_profile(self, params: dict) -> int:
         from .refprofile import ReferenceProfile, store_profile
@@ -1024,36 +1078,34 @@ class SOAPBridge(QObject):
 
     def search_profiles_soap(self, params: dict) -> list:
         from .comparison import search_profiles
-        with self._lock:
-            calls = self._get_calls_soap(
-                params.get('session_id'), params.get('profile_id_q'),
-                params.get('database_q'))
-            db_raw = params.get('database')
-            db = self._resolve_db_optional(db_raw)
-            db_name = (db_raw or '').strip().lower() or 'refprofiles'
-            results = search_profiles(db, calls)
-            for item in results:
-                item['database'] = db_name
-            return results
+        calls = self._get_calls_soap(
+            params.get('session_id'), params.get('profile_id_q'),
+            params.get('database_q'))
+        db_raw = params.get('database')
+        db = self._resolve_db_optional(db_raw)
+        db_name = (db_raw or '').strip().lower() or 'refprofiles'
+        results = search_profiles(db, calls)
+        for item in results:
+            item['database'] = db_name
+        return results
 
     def get_ref_profile(self, profile_id: int, database: str = '') -> dict:
         from .refprofile import get_profile
-        with self._lock:
-            db = self._resolve_db_optional(database)
-            p = get_profile(db, profile_id)
-            return {
-                'id': p.id,
-                'name': p.name,
-                'role': p.role or '',
-                'notes': p.notes or '',
-                'created_at': p.created_at or '',
-                'calls': [
-                    {'marker': c.marker,
-                     'allele1': c.allele1,
-                     'allele2': c.allele2 or ''}
-                    for c in p.calls
-                ],
-            }
+        db = self._resolve_db_optional(database)
+        p = get_profile(db, profile_id)
+        return {
+            'id': p.id,
+            'name': p.name,
+            'role': p.role or '',
+            'notes': p.notes or '',
+            'created_at': p.created_at or '',
+            'calls': [
+                {'marker': c.marker,
+                 'allele1': c.allele1,
+                 'allele2': c.allele2 or ''}
+                for c in p.calls
+            ],
+        }
 
     def update_ref_profile(self, profile_id: int, params: dict,
                            database: str = '') -> int:

@@ -279,7 +279,6 @@ def localizefq(iface):
         iface['mut_tab_title'] = "Mutation Rates"
         iface['freq_tab_title'] = "Frequency Tables"
         iface['mut_import_offline'] = "Import Mutation Rates"
-        iface['mut_update_online'] = "Update Mutation Rates Online"
         iface['mut_updated_msg'] = (
             "Mutation rates saved: {name} ({n} markers).")
         iface['cmp_estimate_theta'] = "Estimate θ…"
@@ -536,7 +535,6 @@ def localizefq(iface):
         iface['mut_tab_title'] = "Скорости мутаций"
         iface['freq_tab_title'] = "Таблицы частот"
         iface['mut_import_offline'] = "Импорт скоростей мутаций"
-        iface['mut_update_online'] = "Обновить скорости мутаций онлайн"
         iface['mut_updated_msg'] = (
             "Таблица скоростей мутаций сохранена: {name} (локусов: {n}).")
         iface['cmp_estimate_theta'] = "Оценить θ…"
@@ -794,7 +792,6 @@ def localizefq(iface):
         iface['mut_tab_title'] = "Швидкості мутацій"
         iface['freq_tab_title'] = "Таблиці частот"
         iface['mut_import_offline'] = "Імпорт швидкостей мутацій"
-        iface['mut_update_online'] = "Оновити швидкості мутацій онлайн"
         iface['mut_updated_msg'] = (
             "Таблицю швидкостей мутацій збережено: {name} (локусів: {n}).")
         iface['cmp_estimate_theta'] = "Оцінити θ…"
@@ -1050,7 +1047,6 @@ def localizefq(iface):
         iface['mut_tab_title'] = "Rate de mutație"
         iface['freq_tab_title'] = "Tabele de frecvențe"
         iface['mut_import_offline'] = "Import rate de mutație"
-        iface['mut_update_online'] = "Actualizare rate de mutație online"
         iface['mut_updated_msg'] = (
             "Rate de mutație salvate: {name} ({n} markeri).")
         iface['cmp_estimate_theta'] = "Estimează θ…"
@@ -1313,7 +1309,6 @@ def localizefq(iface):
         iface['mut_tab_title'] = "Taux de mutation"
         iface['freq_tab_title'] = "Tables de fréquences"
         iface['mut_import_offline'] = "Importer taux de mutation"
-        iface['mut_update_online'] = "Mettre à jour taux de mutation en ligne"
         iface['mut_updated_msg'] = (
             "Taux de mutation enregistrés : {name} ({n} marqueurs).")
         iface['cmp_estimate_theta'] = "Estimer θ…"
@@ -1567,7 +1562,6 @@ def localizefq(iface):
         iface['mut_tab_title'] = "Честоти на мутации"
         iface['freq_tab_title'] = "Честотни таблици"
         iface['mut_import_offline'] = "Импорт на честоти на мутации"
-        iface['mut_update_online'] = "Обнови честоти на мутации онлайн"
         iface['mut_updated_msg'] = (
             "Записана таблица на мутации: {name} ({n} маркера).")
         iface['cmp_estimate_theta'] = "Оцени θ…"
@@ -1830,7 +1824,6 @@ def localizefq(iface):
         iface['mut_tab_title'] = "Mutationsraten"
         iface['freq_tab_title'] = "Frequenztabellen"
         iface['mut_import_offline'] = "Mutationsraten importieren"
-        iface['mut_update_online'] = "Mutationsraten online aktualisieren"
         iface['mut_updated_msg'] = (
             "Mutationsraten gespeichert: {name} ({n} Marker).")
         iface['cmp_estimate_theta'] = "θ schätzen…"
@@ -2041,7 +2034,6 @@ def localizefq(iface):
         iface['mut_tab_title'] = "突变率表"
         iface['freq_tab_title'] = "等位基因频率表"
         iface['mut_import_offline'] = "导入突变率表"
-        iface['mut_update_online'] = "在线更新突变率表"
         iface['mut_updated_msg'] = "突变率表已保存：{name}（{n} 个基因座）。"
         iface['cmp_estimate_theta'] = "估算 θ…"
         iface['cmp_theta_dlg_title'] = "估算 Balding–Nichols θ (FST)"

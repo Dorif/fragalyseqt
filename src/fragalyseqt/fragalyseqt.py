@@ -34,12 +34,14 @@ from .comparisondialog import ComparisonDialog
 from .freqtablemanager import FreqTableManagerDialog
 from .refprofilemanager import RefProfileManagerDialog
 from .stutterfilter import apply_stutter_filter
-from os import makedirs, listdir
+from os import makedirs, listdir, replace as os_replace, unlink
 from os.path import (expanduser, dirname, basename, join, isfile, isdir,
                      splitext, abspath)
 from shutil import copy2
 from csv import writer as csvwriter
 from concurrent.futures import ThreadPoolExecutor
+from tempfile import NamedTemporaryFile
+from threading import RLock
 from Bio.SeqIO import read as fsaread
 from numpy import (around, multiply, array, concatenate, transpose, where,
                    zeros, abs as npabs, any as npany, isnan as npisnan)
@@ -334,6 +336,7 @@ class Ui_MainWindow(object):
         self._soap_bridge = None
         self._db = None
         self._refdb = None
+        self._db_lock = RLock()
         self._split_view = False
         self._show_alleles_combined = False
         self._show_alleles_split = True
@@ -952,7 +955,7 @@ class Ui_MainWindow(object):
                 return
             if not sizes:
                 return
-            # Update XML
+            # Update XML atomically
             tree = xmlparse(_SIZESTANDARDS)
             root = tree.getroot()
             ladder = SubElement(root, 'Ladder', {
@@ -960,7 +963,25 @@ class Ui_MainWindow(object):
             })
             sizes_elem = SubElement(ladder, 'Sizes')
             sizes_elem.text = ' '.join(str(x) for x in sizes)
-            tree.write(_SIZESTANDARDS, encoding='UTF-8', xml_declaration=True)
+            parent_dir = dirname(_SIZESTANDARDS) or '.'
+            makedirs(parent_dir, exist_ok=True)
+            tmp_xml = None
+            try:
+                with NamedTemporaryFile(
+                    mode='wb', dir=parent_dir,
+                    prefix='.sizestd_', suffix='.tmp', delete=False,
+                ) as fh:
+                    tmp_xml = fh.name
+                    tree.write(fh, encoding='UTF-8', xml_declaration=True)
+                    fh.flush()
+                os_replace(tmp_xml, _SIZESTANDARDS)
+                tmp_xml = None
+            finally:
+                if tmp_xml is not None:
+                    try:
+                        unlink(tmp_xml)
+                    except OSError:
+                        pass
             # Refresh global dictionary
             size_standards[name] = {
                 'channel': data['channel'],
@@ -1039,18 +1060,27 @@ class Ui_MainWindow(object):
     # Database / session helpers
     # ------------------------------------------------------------------
 
+    def _get_db_lock(self):
+        lock = getattr(self, '_db_lock', None)
+        if lock is None:
+            lock = RLock()
+            self._db_lock = lock
+        return lock
+
     def _get_db(self) -> DatabaseBackend:
-        if self._db is None:
-            makedirs(_USER_DATA, exist_ok=True)
-            self._db = open_backend({'backend': 'sqlite',
-                                     'path': _CASEWORK_DB_PATH})
-        return self._db
+        with self._get_db_lock():
+            if self._db is None:
+                makedirs(_USER_DATA, exist_ok=True)
+                self._db = open_backend({'backend': 'sqlite',
+                                         'path': _CASEWORK_DB_PATH})
+            return self._db
 
     def _get_refdb(self) -> RefProfileBackend:
-        if self._refdb is None:
-            makedirs(_USER_DATA, exist_ok=True)
-            self._refdb = RefProfileBackend(_REFPROFILE_DB_PATH)
-        return self._refdb
+        with self._get_db_lock():
+            if self._refdb is None:
+                makedirs(_USER_DATA, exist_ok=True)
+                self._refdb = RefProfileBackend(_REFPROFILE_DB_PATH)
+            return self._refdb
 
     def _profile_sources(self) -> list:
         """Every database that can hold reference profiles.
@@ -1515,6 +1545,8 @@ class Ui_MainWindow(object):
             self._apply_soap_settings(new_settings)
 
     def _apply_soap_settings(self, settings):
+        if self._soap_bridge is not None:
+            self._soap_bridge.shutdown()
         if self._soap_server is not None:
             self._soap_server.stop()
             self._soap_server = None
@@ -1524,12 +1556,29 @@ class Ui_MainWindow(object):
         from .soapserver import SOAPServerThread
         if self._soap_bridge is None:
             self._soap_bridge = SOAPBridge(self)
-        self._soap_bridge.set_timeout(settings.get('timeout', 30))
+        else:
+            self._soap_bridge.reopen()
+        timeout = settings.get('timeout', 30)
+        self._soap_bridge.set_timeout(timeout)
         self._soap_server = SOAPServerThread(
             bridge=self._soap_bridge, host=settings.get('host', '127.0.0.1'),
             port=settings.get('port', 8742),
-            token=settings.get('token') or None,)
+            token=settings.get('token') or None,
+            request_timeout=timeout,)
         self._soap_server.start()
+
+    def shutdown_resources(self):
+        """Stop background SOAP server and close SQLite handles cleanly."""
+        if getattr(self, '_soap_bridge', None) is not None:
+            self._soap_bridge.shutdown()
+        if getattr(self, '_soap_server', None) is not None:
+            self._soap_server.stop()
+            self._soap_server = None
+        with self._get_db_lock():
+            if getattr(self, '_db', None) is not None:
+                self._db.close()
+            if getattr(self, '_refdb', None) is not None:
+                self._refdb.close()
 
     def about(self):
         msgbox(ifacemsg['aboutbtn'], ifacemsg['infoboxtxt'], 0)

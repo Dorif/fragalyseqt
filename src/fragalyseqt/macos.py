@@ -32,6 +32,7 @@ so no failure in this module may ever stop the application from starting.
 """
 
 from sys import platform
+from threading import RLock
 
 APP_NAME = "FragalyseQt"
 
@@ -39,6 +40,7 @@ APP_NAME = "FragalyseQt"
 # trampoline, and on 64-bit a wrong restype/argtypes silently truncates
 # pointers instead of failing loudly.
 _OBJC = None
+_OBJC_LOCK = RLock()
 
 # Both keys are patched: CFBundleName is what the menu bar uses, while
 # CFBundleDisplayName is what Finder and some system dialogs prefer.
@@ -53,26 +55,28 @@ def is_macos():
 def _objc():
     """The Objective-C runtime, loaded once and cached."""
     global _OBJC
-    if _OBJC is None:
-        from ctypes import cdll, c_char_p, c_void_p, util
+    with _OBJC_LOCK:
+        if _OBJC is None:
+            from ctypes import cdll, c_char_p, c_void_p, util
 
-        lib = cdll.LoadLibrary(util.find_library("objc"))
-        lib.objc_getClass.restype = c_void_p
-        lib.objc_getClass.argtypes = [c_char_p]
-        lib.sel_registerName.restype = c_void_p
-        lib.sel_registerName.argtypes = [c_char_p]
-        _OBJC = lib
-    return _OBJC
+            lib = cdll.LoadLibrary(util.find_library("objc"))
+            lib.objc_getClass.restype = c_void_p
+            lib.objc_getClass.argtypes = [c_char_p]
+            lib.sel_registerName.restype = c_void_p
+            lib.sel_registerName.argtypes = [c_char_p]
+            _OBJC = lib
+        return _OBJC
 
 
 def _send(receiver, selector, *args, restype=None, argtypes=None):
     """Send an Objective-C message, declaring the signature every time."""
     from ctypes import c_void_p
 
-    lib = _objc()
-    lib.objc_msgSend.restype = c_void_p if restype is None else restype
-    lib.objc_msgSend.argtypes = [c_void_p, c_void_p] + list(argtypes or ())
-    return lib.objc_msgSend(receiver, lib.sel_registerName(selector), *args)
+    with _OBJC_LOCK:
+        lib = _objc()
+        lib.objc_msgSend.restype = c_void_p if restype is None else restype
+        lib.objc_msgSend.argtypes = [c_void_p, c_void_p] + list(argtypes or ())
+        return lib.objc_msgSend(receiver, lib.sel_registerName(selector), *args)
 
 
 def _nsstring(text):

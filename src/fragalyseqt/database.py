@@ -9,6 +9,7 @@ from abc import ABC, abstractmethod
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from threading import RLock
 from typing import Optional
 
 
@@ -344,62 +345,78 @@ class _SQLiteBase:
 
     def __init__(self, db_path: str, schema_sql: str) -> None:
         import sqlite3
+        self._lock = RLock()
+        self._closed = False
         self._conn = sqlite3.connect(db_path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
-        self._conn.execute('PRAGMA foreign_keys = ON')
-        self._auto_commit = True
-        self._conn.executescript(schema_sql)
-        # Lightweight schema migrations: add columns introduced after the
-        # initial schema.  ALTER TABLE ADD COLUMN errors out if the column
-        # already exists, so each migration is wrapped in its own try.
-        for ddl in (
-            'ALTER TABLE analysis_run '
-            f'ADD COLUMN peak_window INTEGER NOT NULL '
-            f'DEFAULT {DEFAULT_PEAK_WINDOW}',
-            # Add halfwindow_width as a NEW column (no rename/drop — the
-            # database is append-only).  Pre-existing rows keep their
-            # legacy window_width values; new rows write only
-            # halfwindow_width.  On read (`get_run_info`) the legacy
-            # value is translated to the new half-width semantics so old
-            # sessions still restore their saved smoothing setting.
-            'ALTER TABLE analysis_run '
-            'ADD COLUMN halfwindow_width INTEGER',
-            # Saturated/clipped-peak flag (added after initial schema).
-            # Append-only: ADD COLUMN never rewrites existing rows; pre-existing
-            # peaks default to 0 (not saturated).
-            'ALTER TABLE peak_call '
-            'ADD COLUMN saturated INTEGER NOT NULL DEFAULT 0',
-        ):
+        with self._lock:
+            self._conn.execute('PRAGMA foreign_keys = ON')
+            self._conn.execute('PRAGMA busy_timeout = 5000')
             try:
-                self._conn.execute(ddl)
+                self._conn.execute('PRAGMA journal_mode = WAL')
             except sqlite3.OperationalError:
                 pass
-        # Re-run the schema so the DROP/CREATE views are rebuilt AFTER the
-        # ALTER migrations above: a `SELECT *` view created before a column was
-        # added would otherwise not expose it on pre-existing databases.
-        # (CREATE TABLE/INDEX IF NOT EXISTS are no-ops on the second pass.)
-        self._conn.executescript(schema_sql)
-        self._conn.commit()
+            self._auto_commit = True
+            self._conn.executescript(schema_sql)
+            # Lightweight schema migrations: add columns introduced after the
+            # initial schema.  ALTER TABLE ADD COLUMN errors out if the column
+            # already exists, so each migration is wrapped in its own try.
+            for ddl in (
+                'ALTER TABLE analysis_run '
+                f'ADD COLUMN peak_window INTEGER NOT NULL '
+                f'DEFAULT {DEFAULT_PEAK_WINDOW}',
+                # Add halfwindow_width as a NEW column (no rename/drop — the
+                # database is append-only).  Pre-existing rows keep their
+                # legacy window_width values; new rows write only
+                # halfwindow_width.  On read (`get_run_info`) the legacy
+                # value is translated to the new half-width semantics so old
+                # sessions still restore their saved smoothing setting.
+                'ALTER TABLE analysis_run '
+                'ADD COLUMN halfwindow_width INTEGER',
+                # Saturated/clipped-peak flag (added after initial schema).
+                # Append-only: ADD COLUMN never rewrites existing rows; pre-existing
+                # peaks default to 0 (not saturated).
+                'ALTER TABLE peak_call '
+                'ADD COLUMN saturated INTEGER NOT NULL DEFAULT 0',
+            ):
+                try:
+                    self._conn.execute(ddl)
+                except sqlite3.OperationalError:
+                    pass
+            # Re-run the schema so the DROP/CREATE views are rebuilt AFTER the
+            # ALTER migrations above: a `SELECT *` view created before a column was
+            # added would otherwise not expose it on pre-existing databases.
+            # (CREATE TABLE/INDEX IF NOT EXISTS are no-ops on the second pass.)
+            self._conn.executescript(schema_sql)
+            self._conn.commit()
 
     @contextmanager
     def transaction(self):
-        self._conn.execute('BEGIN IMMEDIATE')
-        self._auto_commit = False
-        try:
-            yield
-            self._conn.commit()
-        except Exception:
-            self._conn.rollback()
-            raise
-        finally:
-            self._auto_commit = True
+        with self._lock:
+            if not self._auto_commit:
+                # Re-entrant transaction on the same thread: join outer tx.
+                yield
+                return
+            self._conn.execute('BEGIN IMMEDIATE')
+            self._auto_commit = False
+            try:
+                yield
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+            finally:
+                self._auto_commit = True
 
     @staticmethod
     def _now() -> str:
         return datetime.now(timezone.utc).isoformat()
 
     def close(self) -> None:
-        self._conn.close()
+        with self._lock:
+            if not self._closed:
+                self._closed = True
+                self._conn.close()
 
 
 _REFPROFILE_SCHEMA_SQL = """
@@ -448,51 +465,60 @@ class _ReferenceProfileMixin:
 
     def store_reference_profile(self, name: str, role, notes,
                                 session_id, supersedes_id=None) -> int:
-        cur = self._conn.execute(
-            'INSERT INTO reference_profile'
-            ' (created_at, supersedes_id, name, role, notes, session_id)'
-            ' VALUES (?,?,?,?,?,?)',
-            (self._now(), supersedes_id, name, role, notes, session_id))
-        if self._auto_commit:
-            self._conn.commit()
-        return cur.lastrowid
+        with self._lock:
+            cur = self._conn.execute(
+                'INSERT INTO reference_profile'
+                ' (created_at, supersedes_id, name, role, notes, session_id)'
+                ' VALUES (?,?,?,?,?,?)',
+                (self._now(), supersedes_id, name, role, notes, session_id))
+            if self._auto_commit:
+                self._conn.commit()
+            return cur.lastrowid
 
     def store_reference_alleles(self, profile_id: int, alleles: list) -> None:
-        self._conn.executemany(
-            'INSERT INTO reference_allele (profile_id, marker, allele1, allele2)'
-            ' VALUES (?,?,?,?)',
-            [(profile_id, a['marker'], a['allele1'], a['allele2'])
-             for a in alleles])
-        if self._auto_commit:
-            self._conn.commit()
+        with self._lock:
+            self._conn.executemany(
+                'INSERT INTO reference_allele'
+                ' (profile_id, marker, allele1, allele2)'
+                ' VALUES (?,?,?,?)',
+                [(profile_id, a['marker'], a['allele1'], a['allele2'])
+                 for a in alleles])
+            if self._auto_commit:
+                self._conn.commit()
 
     def delete_reference_profile(self, profile_id: int) -> None:
-        self._conn.execute(
-            'INSERT INTO reference_profile_deletion (created_at, profile_id)'
-            ' VALUES (?,?)',
-            (self._now(), profile_id))
-        if self._auto_commit:
-            self._conn.commit()
+        with self._lock:
+            self._conn.execute(
+                'INSERT INTO reference_profile_deletion'
+                ' (created_at, profile_id)'
+                ' VALUES (?,?)',
+                (self._now(), profile_id))
+            if self._auto_commit:
+                self._conn.commit()
 
     def get_reference_profile(self, profile_id: int) -> dict:
-        cur = self._conn.execute(
-            'SELECT * FROM reference_profile WHERE id=?', (profile_id,))
-        row = cur.fetchone()
-        if row is None:
-            raise KeyError(f'Reference profile not found: {profile_id}')
-        return dict(row)
+        with self._lock:
+            cur = self._conn.execute(
+                'SELECT * FROM reference_profile WHERE id=?', (profile_id,))
+            row = cur.fetchone()
+            if row is None:
+                raise KeyError(f'Reference profile not found: {profile_id}')
+            return dict(row)
 
     def get_reference_alleles(self, profile_id: int) -> list:
-        cur = self._conn.execute(
-            'SELECT marker, allele1, allele2 FROM reference_allele'
-            ' WHERE profile_id=? ORDER BY rowid',
-            (profile_id,))
-        return [dict(r) for r in cur.fetchall()]
+        with self._lock:
+            cur = self._conn.execute(
+                'SELECT marker, allele1, allele2 FROM reference_allele'
+                ' WHERE profile_id=? ORDER BY rowid',
+                (profile_id,))
+            return [dict(r) for r in cur.fetchall()]
 
     def list_reference_profiles(self) -> list:
-        cur = self._conn.execute(
-            'SELECT * FROM current_reference_profile ORDER BY created_at DESC')
-        return [dict(r) for r in cur.fetchall()]
+        with self._lock:
+            cur = self._conn.execute(
+                'SELECT * FROM current_reference_profile'
+                ' ORDER BY created_at DESC')
+            return [dict(r) for r in cur.fetchall()]
 
 
 # ---------------------------------------------------------------------------
@@ -512,134 +538,149 @@ class SQLiteBackend(_ReferenceProfileMixin, _SQLiteBase, DatabaseBackend):
     # --- write ---
 
     def store_file(self, record: InstrumentFileRecord) -> int:
-        existing = self.find_file_by_path_and_hash(record.file_path,
-                                                   record.hash_sha256)
-        if existing:
-            return existing['id']
-        cur = self._conn.execute(
-            'INSERT INTO instrument_file '
-            '(created_at,created_by,file_name,file_path,file_size,'
-            ' hash_md5,hash_sha1,hash_sha256,hash_sha3_256,instrument,run_name)'
-            ' VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-            (self._now(), record.created_by, record.file_name,
-             record.file_path, record.file_size,
-             record.hash_md5, record.hash_sha1,
-             record.hash_sha256, record.hash_sha3_256,
-             record.instrument, record.run_name))
-        if self._auto_commit:
-            self._conn.commit()
-        return cur.lastrowid
+        with self._lock:
+            existing = self.find_file_by_path_and_hash(record.file_path,
+                                                       record.hash_sha256)
+            if existing:
+                return existing['id']
+            cur = self._conn.execute(
+                'INSERT INTO instrument_file '
+                '(created_at,created_by,file_name,file_path,file_size,'
+                ' hash_md5,hash_sha1,hash_sha256,hash_sha3_256,'
+                ' instrument,run_name)'
+                ' VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+                (self._now(), record.created_by, record.file_name,
+                 record.file_path, record.file_size,
+                 record.hash_md5, record.hash_sha1,
+                 record.hash_sha256, record.hash_sha3_256,
+                 record.instrument, record.run_name))
+            if self._auto_commit:
+                self._conn.commit()
+            return cur.lastrowid
 
     def store_dye_channel(self, record: DyeChannelRecord) -> int:
-        cur = self._conn.execute(
-            'INSERT INTO dye_channel (file_id,channel,dye_name,wavelength)'
-            ' VALUES (?,?,?,?)',
-            (record.file_id, record.channel, record.dye_name,
-             record.wavelength))
-        if self._auto_commit:
-            self._conn.commit()
-        return cur.lastrowid
+        with self._lock:
+            cur = self._conn.execute(
+                'INSERT INTO dye_channel (file_id,channel,dye_name,wavelength)'
+                ' VALUES (?,?,?,?)',
+                (record.file_id, record.channel, record.dye_name,
+                 record.wavelength))
+            if self._auto_commit:
+                self._conn.commit()
+            return cur.lastrowid
 
     def store_analysis_run(self, record: AnalysisRunRecord) -> int:
-        cur = self._conn.execute(
-            'INSERT INTO analysis_run '
-            '(created_at,created_by,supersedes_id,file_id,'
-            ' min_height,min_prominence,min_width,halfwindow_width,'
-            ' baseline_correction,sizing_method,size_standard,panel,'
-            ' peak_window)'
-            ' VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
-            (self._now(), record.created_by, record.supersedes_id,
-             record.file_id, record.min_height, record.min_prominence,
-             record.min_width, record.halfwindow_width,
-             int(record.baseline_correction),
-             record.sizing_method, record.size_standard, record.panel,
-             record.peak_window))
-        if self._auto_commit:
-            self._conn.commit()
-        return cur.lastrowid
+        with self._lock:
+            cur = self._conn.execute(
+                'INSERT INTO analysis_run '
+                '(created_at,created_by,supersedes_id,file_id,'
+                ' min_height,min_prominence,min_width,halfwindow_width,'
+                ' baseline_correction,sizing_method,size_standard,panel,'
+                ' peak_window)'
+                ' VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                (self._now(), record.created_by, record.supersedes_id,
+                 record.file_id, record.min_height, record.min_prominence,
+                 record.min_width, record.halfwindow_width,
+                 int(record.baseline_correction),
+                 record.sizing_method, record.size_standard, record.panel,
+                 record.peak_window))
+            if self._auto_commit:
+                self._conn.commit()
+            return cur.lastrowid
 
     def store_peak_call(self, record: PeakCallRecord) -> int:
-        cur = self._conn.execute(
-            'INSERT INTO peak_call '
-            '(created_at,created_by,supersedes_id,run_id,channel,'
-            ' dye_name,position_dp,position_bp,height,area,fwhm,is_ladder,'
-            ' saturated)'
-            ' VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
-            (self._now(), record.created_by, record.supersedes_id,
-             record.run_id, record.channel, record.dye_name,
-             record.position_dp, record.position_bp,
-             record.height, record.area, record.fwhm,
-             int(record.is_ladder), int(record.saturated)))
-        if self._auto_commit:
-            self._conn.commit()
-        return cur.lastrowid
+        with self._lock:
+            cur = self._conn.execute(
+                'INSERT INTO peak_call '
+                '(created_at,created_by,supersedes_id,run_id,channel,'
+                ' dye_name,position_dp,position_bp,height,area,fwhm,'
+                ' is_ladder,saturated)'
+                ' VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                (self._now(), record.created_by, record.supersedes_id,
+                 record.run_id, record.channel, record.dye_name,
+                 record.position_dp, record.position_bp,
+                 record.height, record.area, record.fwhm,
+                 int(record.is_ladder), int(record.saturated)))
+            if self._auto_commit:
+                self._conn.commit()
+            return cur.lastrowid
 
     def store_allele_call(self, record: AlleleCallRecord) -> int:
-        cur = self._conn.execute(
-            'INSERT INTO allele_call '
-            '(created_at,created_by,supersedes_id,peak_id,'
-            ' allele,marker,bin_distance,note)'
-            ' VALUES (?,?,?,?,?,?,?,?)',
-            (self._now(), record.created_by, record.supersedes_id,
-             record.peak_id, record.allele, record.marker,
-             record.bin_distance, record.note))
-        if self._auto_commit:
-            self._conn.commit()
-        return cur.lastrowid
+        with self._lock:
+            cur = self._conn.execute(
+                'INSERT INTO allele_call '
+                '(created_at,created_by,supersedes_id,peak_id,'
+                ' allele,marker,bin_distance,note)'
+                ' VALUES (?,?,?,?,?,?,?,?)',
+                (self._now(), record.created_by, record.supersedes_id,
+                 record.peak_id, record.allele, record.marker,
+                 record.bin_distance, record.note))
+            if self._auto_commit:
+                self._conn.commit()
+            return cur.lastrowid
 
     def store_session(self, record: SavedSessionRecord) -> int:
-        cur = self._conn.execute(
-            'INSERT INTO saved_session (created_at,created_by,supersedes_id,name)'
-            ' VALUES (?,?,?,?)',
-            (self._now(), record.created_by,
-             record.supersedes_id, record.name))
-        if self._auto_commit:
-            self._conn.commit()
-        return cur.lastrowid
+        with self._lock:
+            cur = self._conn.execute(
+                'INSERT INTO saved_session'
+                ' (created_at,created_by,supersedes_id,name)'
+                ' VALUES (?,?,?,?)',
+                (self._now(), record.created_by,
+                 record.supersedes_id, record.name))
+            if self._auto_commit:
+                self._conn.commit()
+            return cur.lastrowid
 
     def store_session_tab(self, record: SessionTabRecord) -> int:
-        cur = self._conn.execute(
-            'INSERT INTO session_tab (session_id,tab_order,run_id)'
-            ' VALUES (?,?,?)',
-            (record.session_id, record.tab_order, record.run_id))
-        if self._auto_commit:
-            self._conn.commit()
-        return cur.lastrowid
+        with self._lock:
+            cur = self._conn.execute(
+                'INSERT INTO session_tab (session_id,tab_order,run_id)'
+                ' VALUES (?,?,?)',
+                (record.session_id, record.tab_order, record.run_id))
+            if self._auto_commit:
+                self._conn.commit()
+            return cur.lastrowid
 
     # --- read ---
 
     def get_session_list(self) -> list[dict]:
-        cur = self._conn.execute(
-            'SELECT * FROM current_saved_session ORDER BY created_at DESC')
-        return [dict(r) for r in cur.fetchall()]
+        with self._lock:
+            cur = self._conn.execute(
+                'SELECT * FROM current_saved_session ORDER BY created_at DESC')
+            return [dict(r) for r in cur.fetchall()]
 
     def get_session_tabs(self, session_id: int) -> list[dict]:
-        cur = self._conn.execute(
-            'SELECT * FROM session_tab WHERE session_id=? ORDER BY tab_order',
-            (session_id,))
-        return [dict(r) for r in cur.fetchall()]
+        with self._lock:
+            cur = self._conn.execute(
+                'SELECT * FROM session_tab WHERE session_id=?'
+                ' ORDER BY tab_order',
+                (session_id,))
+            return [dict(r) for r in cur.fetchall()]
 
     def get_file_info(self, file_id: int) -> dict:
-        cur = self._conn.execute(
-            'SELECT * FROM instrument_file WHERE id=?', (file_id,))
-        row = cur.fetchone()
-        if row is None:
-            raise KeyError(f'Instrument file not found: {file_id}')
-        return dict(row)
+        with self._lock:
+            cur = self._conn.execute(
+                'SELECT * FROM instrument_file WHERE id=?', (file_id,))
+            row = cur.fetchone()
+            if row is None:
+                raise KeyError(f'Instrument file not found: {file_id}')
+            return dict(row)
 
     def get_dye_channels(self, file_id: int) -> list[dict]:
-        cur = self._conn.execute(
-            'SELECT * FROM dye_channel WHERE file_id=? ORDER BY channel',
-            (file_id,))
-        return [dict(r) for r in cur.fetchall()]
+        with self._lock:
+            cur = self._conn.execute(
+                'SELECT * FROM dye_channel WHERE file_id=? ORDER BY channel',
+                (file_id,))
+            return [dict(r) for r in cur.fetchall()]
 
     def get_run_info(self, run_id: int) -> dict:
-        cur = self._conn.execute(
-            'SELECT * FROM analysis_run WHERE id=?', (run_id,))
-        raw = cur.fetchone()
-        if raw is None:
-            raise KeyError(f'Analysis run not found: {run_id}')
-        row = dict(raw)
+        with self._lock:
+            cur = self._conn.execute(
+                'SELECT * FROM analysis_run WHERE id=?', (run_id,))
+            raw = cur.fetchone()
+            if raw is None:
+                raise KeyError(f'Analysis run not found: {run_id}')
+            row = dict(raw)
         # Backwards-compat read path.  New tables and new rows only carry
         # halfwindow_width; the schema is append-only, though, so old
         # databases still contain the legacy full-width window_width on
@@ -653,85 +694,100 @@ class SQLiteBackend(_ReferenceProfileMixin, _SQLiteBase, DatabaseBackend):
         return row
 
     def get_peak_calls_for_run(self, run_id: int) -> list[dict]:
-        cur = self._conn.execute(
-            'SELECT * FROM current_peak_call WHERE run_id=? ORDER BY id',
-            (run_id,))
-        return [dict(r) for r in cur.fetchall()]
+        with self._lock:
+            cur = self._conn.execute(
+                'SELECT * FROM current_peak_call WHERE run_id=? ORDER BY id',
+                (run_id,))
+            return [dict(r) for r in cur.fetchall()]
 
     def get_allele_calls_for_run(self, run_id: int) -> list[dict]:
-        cur = self._conn.execute(
-            'SELECT ac.* FROM current_allele_call ac'
-            ' JOIN current_peak_call pc ON ac.peak_id=pc.id'
-            ' WHERE pc.run_id=?', (run_id,))
-        return [dict(r) for r in cur.fetchall()]
+        with self._lock:
+            cur = self._conn.execute(
+                'SELECT ac.* FROM current_allele_call ac'
+                ' JOIN current_peak_call pc ON ac.peak_id=pc.id'
+                ' WHERE pc.run_id=?', (run_id,))
+            return [dict(r) for r in cur.fetchall()]
 
     def find_file_by_path_and_hash(self, path: str,
                                    sha256: str) -> Optional[dict]:
-        cur = self._conn.execute(
-            'SELECT * FROM instrument_file'
-            ' WHERE file_path=? AND hash_sha256=? LIMIT 1',
-            (path, sha256))
-        row = cur.fetchone()
-        return dict(row) if row else None
+        with self._lock:
+            cur = self._conn.execute(
+                'SELECT * FROM instrument_file'
+                ' WHERE file_path=? AND hash_sha256=? LIMIT 1',
+                (path, sha256))
+            row = cur.fetchone()
+            return dict(row) if row else None
 
     def store_channel_signal(self, record: ChannelSignalRecord) -> int:
-        cur = self._conn.execute(
-            'INSERT INTO channel_signal (file_id, channel, signal) VALUES (?,?,?)',
-            (record.file_id, record.channel, record.signal))
-        if self._auto_commit:
-            self._conn.commit()
-        return cur.lastrowid
+        with self._lock:
+            cur = self._conn.execute(
+                'INSERT INTO channel_signal (file_id, channel, signal)'
+                ' VALUES (?,?,?)',
+                (record.file_id, record.channel, record.signal))
+            if self._auto_commit:
+                self._conn.commit()
+            return cur.lastrowid
 
     def get_channel_signals(self, file_id: int) -> list[dict]:
-        cur = self._conn.execute(
-            'SELECT * FROM channel_signal WHERE file_id=? ORDER BY channel',
-            (file_id,))
-        return [dict(r) for r in cur.fetchall()]
+        with self._lock:
+            cur = self._conn.execute(
+                'SELECT * FROM channel_signal WHERE file_id=?'
+                ' ORDER BY channel',
+                (file_id,))
+            return [dict(r) for r in cur.fetchall()]
 
     def find_session_by_name(self, name: str) -> Optional[dict]:
-        cur = self._conn.execute(
-            'SELECT * FROM current_saved_session WHERE name=? LIMIT 1', (name,))
-        row = cur.fetchone()
-        return dict(row) if row else None
+        with self._lock:
+            cur = self._conn.execute(
+                'SELECT * FROM current_saved_session WHERE name=? LIMIT 1',
+                (name,))
+            row = cur.fetchone()
+            return dict(row) if row else None
 
     def hide_session(self, session_id: int) -> None:
-        self._conn.execute(
-            'INSERT INTO session_deletion (created_at, session_id) VALUES (?,?)',
-            (self._now(), session_id))
-        if self._auto_commit:
-            self._conn.commit()
+        with self._lock:
+            self._conn.execute(
+                'INSERT INTO session_deletion (created_at, session_id)'
+                ' VALUES (?,?)',
+                (self._now(), session_id))
+            if self._auto_commit:
+                self._conn.commit()
 
     def store_analysis_profile(self, record: AnalysisProfileRecord) -> int:
-        cur = self._conn.execute(
-            'INSERT INTO analysis_profile '
-            '(created_at,created_by,supersedes_id,name,params_json)'
-            ' VALUES (?,?,?,?,?)',
-            (self._now(), record.created_by, record.supersedes_id,
-             record.name, record.params_json))
-        if self._auto_commit:
-            self._conn.commit()
-        return cur.lastrowid
+        with self._lock:
+            cur = self._conn.execute(
+                'INSERT INTO analysis_profile '
+                '(created_at,created_by,supersedes_id,name,params_json)'
+                ' VALUES (?,?,?,?,?)',
+                (self._now(), record.created_by, record.supersedes_id,
+                 record.name, record.params_json))
+            if self._auto_commit:
+                self._conn.commit()
+            return cur.lastrowid
 
     def find_analysis_profile_by_name(self, name: str) -> Optional[dict]:
-        cur = self._conn.execute(
-            'SELECT * FROM current_analysis_profile'
-            ' WHERE name=? COLLATE NOCASE LIMIT 1', (name,))
-        row = cur.fetchone()
-        return dict(row) if row else None
+        with self._lock:
+            cur = self._conn.execute(
+                'SELECT * FROM current_analysis_profile'
+                ' WHERE name=? COLLATE NOCASE LIMIT 1', (name,))
+            row = cur.fetchone()
+            return dict(row) if row else None
 
     def get_analysis_profile(self, profile_id: int) -> dict:
-        cur = self._conn.execute(
-            'SELECT * FROM analysis_profile WHERE id=?', (profile_id,))
-        row = cur.fetchone()
-        if row is None:
-            raise KeyError(f'Analysis profile not found: {profile_id}')
-        return dict(row)
+        with self._lock:
+            cur = self._conn.execute(
+                'SELECT * FROM analysis_profile WHERE id=?', (profile_id,))
+            row = cur.fetchone()
+            if row is None:
+                raise KeyError(f'Analysis profile not found: {profile_id}')
+            return dict(row)
 
     def get_analysis_profile_list(self) -> list[dict]:
-        cur = self._conn.execute(
-            'SELECT * FROM current_analysis_profile'
-            ' ORDER BY name COLLATE NOCASE, id')
-        return [dict(r) for r in cur.fetchall()]
+        with self._lock:
+            cur = self._conn.execute(
+                'SELECT * FROM current_analysis_profile'
+                ' ORDER BY name COLLATE NOCASE, id')
+            return [dict(r) for r in cur.fetchall()]
 
 
 # ---------------------------------------------------------------------------

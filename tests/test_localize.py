@@ -159,7 +159,6 @@ def test_keys_used_by_strider_mutations_and_theta_exist(lang, monkeypatch):
         'mut_tab_title',
         'freq_tab_title',
         'mut_import_offline',
-        'mut_update_online',
         'mut_updated_msg',
         'cmp_estimate_theta',
         'cmp_theta_dlg_title',

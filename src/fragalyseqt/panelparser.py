@@ -54,13 +54,16 @@
 # One GeneMapper Panels file can contain several Panel sections; each becomes a
 # separate top-level key.
 
-from os import makedirs
+from os import makedirs, replace as os_replace, unlink
 from os.path import isfile, splitext, basename, dirname
 from json import load as json_load, dump as json_dump
+from tempfile import NamedTemporaryFile
+from threading import RLock
 from .safexml import parse as _xmlparse
 from .setvar import CHANNEL_COLOR
 
 _LIBRARY_VERSION = 1
+_PANEL_LIBRARY_LOCK = RLock()
 
 
 # ---------------------------------------------------------------------------
@@ -533,22 +536,40 @@ def load_panel_library(path):
     # Return the full panel dict from the library JSON file.
     # Returns an empty dict if the file does not exist or has an incompatible
     # version number.
-    if not isfile(path):
-        return {}
-    with open(path, encoding='utf-8') as fh:
-        data = json_load(fh)
-    if data.get('_version') != _LIBRARY_VERSION:
-        return {}
-    return data.get('panels', {})
+    with _PANEL_LIBRARY_LOCK:
+        if not isfile(path):
+            return {}
+        with open(path, encoding='utf-8') as fh:
+            data = json_load(fh)
+        if data.get('_version') != _LIBRARY_VERSION:
+            return {}
+        return data.get('panels', {})
 
 
 def save_panel_library(panels, path):
-    # Merge *panels* into the library at *path* and write it back.
+    # Merge *panels* into the library at *path* and write it back atomically.
     # Creates the directory if necessary.  Existing panels with the same name
     # are overwritten; all others are preserved.
-    library = load_panel_library(path)
-    library.update(panels)
-    makedirs(dirname(path), exist_ok=True)
-    with open(path, 'w', encoding='utf-8') as fh:
-        json_dump({'_version': _LIBRARY_VERSION, 'panels': library},
-                  fh, indent=2, ensure_ascii=False)
+    with _PANEL_LIBRARY_LOCK:
+        library = load_panel_library(path)
+        library.update(panels)
+        parent = dirname(path) or '.'
+        makedirs(parent, exist_ok=True)
+        tmp_path = None
+        try:
+            with NamedTemporaryFile(
+                mode='w', encoding='utf-8', dir=parent,
+                prefix='.panels_', suffix='.tmp', delete=False,
+            ) as fh:
+                tmp_path = fh.name
+                json_dump({'_version': _LIBRARY_VERSION, 'panels': library},
+                          fh, indent=2, ensure_ascii=False)
+                fh.flush()
+            os_replace(tmp_path, path)
+            tmp_path = None
+        finally:
+            if tmp_path is not None:
+                try:
+                    unlink(tmp_path)
+                except OSError:
+                    pass
