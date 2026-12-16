@@ -725,6 +725,120 @@ def test_compare_identity_and_kinship_result_wrapper(soap_env):
     assert res_el is not None
     assert int(res_el.findtext(f'{_F}n_loci')) >= 1
 
+    # CompareKinship with mutations enabled (both bundled table and math SMM)
+    # and an isolated-population theta > 0.05
+    for mut_tbl in ('', 'math'):
+        status, root = soap_env.call(
+            '<fq:CompareKinship>'
+            f'<fq:profile_id_q>{p1}</fq:profile_id_q>'
+            '<fq:database_q>refprofiles</fq:database_q>'
+            f'<fq:profile_id_r>{p2}</fq:profile_id_r>'
+            '<fq:database_r>refprofiles</fq:database_r>'
+            f'<fq:table_name>{table_name}</fq:table_name>'
+            '<fq:relationship>Parent-Child</fq:relationship>'
+            '<fq:theta>0.15</fq:theta>'
+            '<fq:theta_source>isolated test</fq:theta_source>'
+            '<fq:account_mutations>true</fq:account_mutations>'
+            f'<fq:mutation_table>{mut_tbl}</fq:mutation_table>'
+            '</fq:CompareKinship>'
+        )
+        assert status == 200
+        res_el = root.find(f'.//{_F}CompareKinshipResponse/{_F}result')
+        assert res_el is not None
+        assert float(res_el.findtext(f'{_F}combined_stat')) > 0.0
+
+
+def test_compare_soap_uses_table_theta_by_default(soap_env, tmp_path, monkeypatch):
+    import fragalyseqt.fragalyseqt as fq
+    from fragalyseqt.comparison import compare_identity, compare_kinship
+    from fragalyseqt.forensicstats import RELATIONSHIPS
+    from fragalyseqt.freqdb import FrequencyTable, save_freq_table
+
+    ft_dir = tmp_path / 'custom_ft'
+    custom_tbl = FrequencyTable(
+        name='Isolated Custom Pop',
+        panel='',
+        population='Isolated',
+        markers={
+            'D3S1358': {'15': 0.25, '17': 0.25, '16': 0.5},
+            'vWA': {'16': 0.2, '18': 0.3, '17': 0.5},
+        },
+        theta=0.09,
+    )
+    save_freq_table(custom_tbl, str(ft_dir / 'isolated.json'))
+    monkeypatch.setattr(fq, '_FREQTABLES_DIR', str(ft_dir))
+
+    calls = [
+        AlleleCall('D3S1358', '15', '17'),
+        AlleleCall('vWA', '16', '18'),
+    ]
+    win = soap_env.window
+    p1 = store_profile(
+        win._refdb,
+        ReferenceProfile(name='ISO_Q', role='Suspect', calls=calls),
+    )
+    p2 = store_profile(
+        win._refdb,
+        ReferenceProfile(name='ISO_R', role='Evidence', calls=calls),
+    )
+
+    # CompareIdentity without <theta> must pick up custom_tbl.theta (0.09)
+    status, root = soap_env.call(
+        '<fq:CompareIdentity>'
+        f'<fq:profile_id_q>{p1}</fq:profile_id_q>'
+        '<fq:database_q>refprofiles</fq:database_q>'
+        f'<fq:profile_id_r>{p2}</fq:profile_id_r>'
+        '<fq:database_r>refprofiles</fq:database_r>'
+        '<fq:table_name>Isolated Custom Pop</fq:table_name>'
+        '</fq:CompareIdentity>'
+    )
+    assert status == 200
+    stat_id = float(root.findtext(
+        f'.//{_F}CompareIdentityResponse/{_F}result/{_F}combined_stat'))
+    expected_id = compare_identity(calls, calls, custom_tbl, theta=0.09)
+    wrong_id = compare_identity(calls, calls, custom_tbl, theta=0.01)
+    assert stat_id == pytest.approx(expected_id.combined_stat, rel=1e-6)
+    assert stat_id != pytest.approx(wrong_id.combined_stat, rel=1e-3)
+
+    # Explicit <theta>0.0</theta> overrides table.theta
+    status, root = soap_env.call(
+        '<fq:CompareIdentity>'
+        f'<fq:profile_id_q>{p1}</fq:profile_id_q>'
+        '<fq:database_q>refprofiles</fq:database_q>'
+        f'<fq:profile_id_r>{p2}</fq:profile_id_r>'
+        '<fq:database_r>refprofiles</fq:database_r>'
+        '<fq:table_name>Isolated Custom Pop</fq:table_name>'
+        '<fq:theta>0.0</fq:theta>'
+        '</fq:CompareIdentity>'
+    )
+    assert status == 200
+    stat_id_zero = float(root.findtext(
+        f'.//{_F}CompareIdentityResponse/{_F}result/{_F}combined_stat'))
+    expected_id_zero = compare_identity(calls, calls, custom_tbl, theta=0.0)
+    assert stat_id_zero == pytest.approx(
+        expected_id_zero.combined_stat, rel=1e-6)
+
+    # CompareKinship without <theta> must also pick up custom_tbl.theta (0.09)
+    status, root = soap_env.call(
+        '<fq:CompareKinship>'
+        f'<fq:profile_id_q>{p1}</fq:profile_id_q>'
+        '<fq:database_q>refprofiles</fq:database_q>'
+        f'<fq:profile_id_r>{p2}</fq:profile_id_r>'
+        '<fq:database_r>refprofiles</fq:database_r>'
+        '<fq:table_name>Isolated Custom Pop</fq:table_name>'
+        '<fq:relationship>Parent-Child</fq:relationship>'
+        '</fq:CompareKinship>'
+    )
+    assert status == 200
+    stat_ki = float(root.findtext(
+        f'.//{_F}CompareKinshipResponse/{_F}result/{_F}combined_stat'))
+    expected_ki = compare_kinship(
+        calls, calls, custom_tbl, RELATIONSHIPS['Parent-Child'], theta=0.09)
+    wrong_ki = compare_kinship(
+        calls, calls, custom_tbl, RELATIONSHIPS['Parent-Child'], theta=0.01)
+    assert stat_ki == pytest.approx(expected_ki.combined_stat, rel=1e-6)
+    assert stat_ki != pytest.approx(wrong_ki.combined_stat, rel=1e-3)
+
 
 def test_readonly_session_negative_id_and_saturated_peak(soap_env):
     from numpy import array as nparray
