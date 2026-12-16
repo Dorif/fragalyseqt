@@ -759,6 +759,47 @@ def save_strider_tables(tables: list[FrequencyTable],
     return saved_paths
 
 
+_MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024  # 50 MiB safety cap for remote tables
+_ALLOWED_URL_SCHEMES = frozenset({'http', 'https'})
+
+
+def _fetch_http_bytes(
+        url: str,
+        *,
+        timeout: float = 25.0,
+        max_bytes: int = _MAX_DOWNLOAD_BYTES,
+) -> bytes:
+    """Download remote table bytes over HTTP(S) with scheme & size guards."""
+    from urllib.parse import urlparse
+    from urllib.request import Request, urlopen
+
+    parsed = urlparse(url)
+    scheme = (parsed.scheme or '').lower()
+    if scheme not in _ALLOWED_URL_SCHEMES or not parsed.netloc:
+        raise ValueError(
+            f"Unsupported URL {url!r}: only http:// and https:// URLs are "
+            "allowed."
+        )
+    req = Request(url, headers={'User-Agent': 'FragalyseQt-STRidER-Updater/1.0'})
+    with urlopen(req, timeout=timeout) as resp:  # noqa: S310
+        final_url = resp.geturl() if hasattr(resp, 'geturl') else url
+        if final_url:
+            final_scheme = (urlparse(final_url).scheme or '').lower()
+            if final_scheme not in _ALLOWED_URL_SCHEMES:
+                raise ValueError(
+                    f"Disallowed redirect scheme {final_scheme!r} from {url!r}"
+                )
+        payload = resp.read(max_bytes + 1)
+    if len(payload) > max_bytes:
+        raise ValueError(
+            f"Response from {url} exceeds maximum allowed size "
+            f"({max_bytes} bytes)"
+        )
+    if not payload:
+        raise ValueError(f"Empty response from {url}")
+    return payload
+
+
 def update_strider_online(
         freqtables_dir: str,
         url: str = STRIDER_FREQ_XML_URL,
@@ -766,13 +807,7 @@ def update_strider_online(
         timeout: float = 25.0,
 ) -> list[FrequencyTable]:
     """Download STRidER XML (or CSV) release from `url` and save tables."""
-    from urllib.request import Request, urlopen
-
-    req = Request(url, headers={'User-Agent': 'FragalyseQt-STRidER-Updater/1.0'})
-    with urlopen(req, timeout=timeout) as resp:
-        payload = resp.read()
-    if not payload:
-        raise ValueError(f"Empty response from {url}")
+    payload = _fetch_http_bytes(url, timeout=timeout)
 
     stripped = payload.lstrip()
     if stripped.startswith(b'<'):
@@ -1345,13 +1380,7 @@ def update_mutation_rates_online(
         name: str = '',
         timeout: float = 25.0,
 ) -> MutationRateTable:
-    from urllib.request import Request, urlopen
-
-    req = Request(url, headers={'User-Agent': 'FragalyseQt-STRidER-Updater/1.0'})
-    with urlopen(req, timeout=timeout) as resp:
-        payload = resp.read()
-    if not payload:
-        raise ValueError(f"Empty response from {url}")
+    payload = _fetch_http_bytes(url, timeout=timeout)
     table = parse_mutation_rates_payload(
         payload,
         name=(name or '').strip() or 'Online Mutation Rates',

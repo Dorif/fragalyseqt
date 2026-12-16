@@ -273,13 +273,54 @@ def test_strider_xml_parse_and_5_over_2n(tmp_path):
     reloaded = load_freq_table(str(ft_dir / 'STRidER_2025_Combined.json'))
     assert reloaded.sample_sizes['D1S1656'] == 17479
 
-    # Online update works against file:// URI without requiring internet
+    # Online update works over HTTPS (mocked urlopen) and rejects file:// URIs
+    class _FakeResp:
+        def __init__(self, data: bytes, final_url: str):
+            self._data = data
+            self._url = final_url
+            self._pos = 0
+
+        def geturl(self):
+            return self._url
+
+        def read(self, n=-1):
+            if n is None or n < 0:
+                out = self._data[self._pos:]
+                self._pos = len(self._data)
+                return out
+            out = self._data[self._pos:self._pos + n]
+            self._pos += len(out)
+            return out
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
     ft_online = tmp_path / 'ft_online'
-    online_tables = update_strider_online(
-        str(ft_online),
-        url=xml_file.as_uri(),
-        populations=['Europe'],
-    )
+    with pytest.raises(ValueError, match='only http:// and https://'):
+        update_strider_online(
+            str(ft_online),
+            url=xml_file.as_uri(),
+            populations=['Europe'],
+        )
+
+    import urllib.request
+    orig_urlopen = urllib.request.urlopen
+
+    def _fake_urlopen(req, timeout=None):
+        return _FakeResp(xml_bytes, req.full_url)
+
+    urllib.request.urlopen = _fake_urlopen
+    try:
+        online_tables = update_strider_online(
+            str(ft_online),
+            url='https://strider.online/frequencies/xml',
+            populations=['Europe'],
+        )
+    finally:
+        urllib.request.urlopen = orig_urlopen
     assert len(online_tables) == 1
     assert online_tables[0].population == 'Europe'
 
@@ -451,8 +492,41 @@ def test_mutation_rates_import_csv_xml_json_and_online(tmp_path):
     assert (mdir / 'Offline_CSV.json').is_file()
 
     mdir_online = tmp_path / 'mutdir_online'
-    t_on = update_mutation_rates_online(
-        str(mdir_online), url=jpath.as_uri(), name='Online JSON')
+    with pytest.raises(ValueError, match='only http:// and https://'):
+        update_mutation_rates_online(
+            str(mdir_online), url=jpath.as_uri(), name='Online JSON')
+
+    import urllib.request
+    orig_urlopen = urllib.request.urlopen
+    jbytes = jpath.read_bytes()
+
+    class _FakeMutResp:
+        def __init__(self, data: bytes, final_url: str):
+            self._data = data
+            self._url = final_url
+
+        def geturl(self):
+            return self._url
+
+        def read(self, n=-1):
+            return self._data if (n is None or n < 0) else self._data[:n]
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    urllib.request.urlopen = lambda req, timeout=None: _FakeMutResp(
+        jbytes, req.full_url)
+    try:
+        t_on = update_mutation_rates_online(
+            str(mdir_online),
+            url='https://example.org/mut.json',
+            name='Online JSON',
+        )
+    finally:
+        urllib.request.urlopen = orig_urlopen
     assert t_on.name == 'Online JSON'
     assert (mdir_online / 'Online_JSON.json').is_file()
 

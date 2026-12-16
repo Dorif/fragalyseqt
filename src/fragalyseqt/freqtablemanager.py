@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from os import listdir
 from os.path import isdir, join, splitext, basename, dirname
+import re
 from pyqtgraph.Qt.QtWidgets import (QDialog, QHBoxLayout, QVBoxLayout, QLabel,
                                     QTableWidget, QInputDialog, QFileDialog,
                                     QHeaderView, QDialogButtonBox,
@@ -277,7 +278,11 @@ class FreqTableManagerDialog(QDialog):
                 t = import_freq_gm(path, name)
             else:
                 t = import_freq_csv(path, name, '', '')
-            dest = join(self._ftdir, name.replace(' ', '_') + '.json')
+            safe_stem = re.sub(r'[^\w.-]+', '_', name).strip('._')
+            if not safe_stem:
+                raise ValueError(
+                    'Table name contains no valid filename characters.')
+            dest = join(self._ftdir, safe_stem + '.json')
             save_freq_table(t, dest)
             self._load_tables()
             msgbox(self._t('importfreqtable', 'Import Table'),

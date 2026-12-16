@@ -37,7 +37,7 @@ def localizefq(iface):
 # language code, and a substring test would swallow real locales containing
 # that letter (e.g. "cs_CZ", "zh_CN").
     neutral = lang.split(".")[0] if lang else None
-    supported = ("en", "ru", "ua", "ro", "fr", "bg", "de", "zh")
+    supported = ("en", "ru", "ua", "uk", "ro", "fr", "bg", "de", "zh")
     if lang is not None and neutral not in ("c", "posix") and not any(
             token in lang for token in supported):
 # An unsupported locale (e.g. es_ES, ja_JP) has no block below, which would
@@ -97,7 +97,6 @@ def localizefq(iface):
         iface['minww'] = "Smoothing window half-width:"
         iface['minpkwl'] = "Detection window width:"
         iface['minah'] = "Min. allele height:"
-        iface['minah_homo'] = "Min. homozygote height:"
         iface['minah_homo'] = "Min. homozygote height:"
         iface['menu_view'] = "View"
         iface['splitview'] = "Split channels"
@@ -554,7 +553,7 @@ def localizefq(iface):
         iface['cmp_mut_none_math'] = "Без справочника (математическая оценка SMM)"
         iface['cmp_mut_math_fallback'] = (
             "Математически оценивать отсутствующие локусы (SMM)")
-    elif "ua" in lang:
+    elif "ua" in lang or lang.startswith("uk"):
         iface['ch_inact_msg'] = "Неактивний канал"
         iface['aboutbtn'] = "О програмі"
         iface['infoboxtxt'] = f"FragalyseQt версія {_v}, кодове ім'я "\
@@ -784,8 +783,6 @@ def localizefq(iface):
         iface['cmp_contradicting'] = "Суперечливих локусів: {n}"
         iface['cmp_export_pdf'] = "Експорт PDF"
         iface['cmp_save_pdf'] = "Зберегти звіт PDF"
-        iface['cmp_export_pdf'] = "Експорт PDF"
-        iface['cmp_save_pdf'] = "Запази отчет PDF"
         iface['cmp_export_csv'] = "Експорт CSV"
         iface['cmp_save_csv'] = "Зберегти CSV порівняння"
         iface['cmp_import_codis'] = "Імпорт CODIS XML."
@@ -1040,6 +1037,8 @@ def localizefq(iface):
         iface['cmp_only_in_1'] = "Doar în profilul 1:"
         iface['cmp_only_in_2'] = "Doar în profilul 2:"
         iface['cmp_contradicting'] = "Loci contradictorii: {n}"
+        iface['cmp_export_pdf'] = "Export PDF"
+        iface['cmp_save_pdf'] = "Salvați raportul PDF"
         iface['cmp_export_csv'] = "Export CSV"
         iface['cmp_save_csv'] = "Salvați CSV comparare"
         iface['cmp_import_codis'] = "Import XML CODIS."
@@ -1446,6 +1445,9 @@ def localizefq(iface):
         iface['soapapimenu'] = "SOAP API"
         iface['importpanel'] = "Импортиране на панела в библиотеката"
         iface['panelimported'] = "Панел(ите) е(са) запазен(и) в библиотеката."
+        iface['freq_tables_menu'] = "Честотни таблици"
+        iface['ref_profiles_menu'] = "Референтни профили"
+        iface['importfreqtable'] = "Импортиране на таблица с честоти"
         iface['codisdlgtitle'] = "Експорт CODIS 3.2 CMF"
         iface['codisdestori'] = "ORI получател:"
         iface['codissourcelab'] = "ID лаборатория-източник:"
@@ -1552,6 +1554,8 @@ def localizefq(iface):
         iface['cmp_only_in_1'] = "Само в профил 1:"
         iface['cmp_only_in_2'] = "Само в профил 2:"
         iface['cmp_contradicting'] = "Противоречащи локуси: {n}"
+        iface['cmp_export_pdf'] = "Експорт PDF"
+        iface['cmp_save_pdf'] = "Запази отчет PDF"
         iface['cmp_export_csv'] = "Експорт CSV"
         iface['cmp_save_csv'] = "Запази CSV за сравнение"
         iface['cmp_import_codis'] = "Импорт CODIS XML."

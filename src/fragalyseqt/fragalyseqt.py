@@ -990,20 +990,18 @@ class Ui_MainWindow(object):
                 return -1
             homedir = dirname(fname)
         else:
-            FAfile = open(fname, "rb")
-            try:
-                tmprecord = fsaread(FAfile, "abi")
-            except AssertionError:
-                class record():
-                    annotations = {"abif_raw": {
-                        "DATA1": None, "DATA2": None, "DATA3": None,
-                        "DATA4": None, "Dye#1": None, "DyeN1": None,
-                        "DyeN2": None, "DyeN3": None, "DyeN4": None,
-                        "MODL1": None}}
-                tmprecord = record()
+            with open(fname, "rb") as FAfile:
+                try:
+                    tmprecord = fsaread(FAfile, "abi")
+                except AssertionError:
+                    class record():
+                        annotations = {"abif_raw": {
+                            "DATA1": None, "DATA2": None, "DATA3": None,
+                            "DATA4": None, "Dye#1": None, "DyeN1": None,
+                            "DyeN2": None, "DyeN3": None, "DyeN4": None,
+                            "MODL1": None}}
+                    tmprecord = record()
 # Preventing data corruption in a case if target file is corrupted.
-            FAfile.close()
-# Closing file to save memory and avoid unexpected things.
             tmpabif = tmprecord.annotations["abif_raw"]
             if tmpabif["DATA1"] is None:
                 try:

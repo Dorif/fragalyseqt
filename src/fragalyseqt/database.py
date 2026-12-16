@@ -622,7 +622,10 @@ class SQLiteBackend(_ReferenceProfileMixin, _SQLiteBase, DatabaseBackend):
     def get_file_info(self, file_id: int) -> dict:
         cur = self._conn.execute(
             'SELECT * FROM instrument_file WHERE id=?', (file_id,))
-        return dict(cur.fetchone())
+        row = cur.fetchone()
+        if row is None:
+            raise KeyError(f'Instrument file not found: {file_id}')
+        return dict(row)
 
     def get_dye_channels(self, file_id: int) -> list[dict]:
         cur = self._conn.execute(
@@ -633,7 +636,10 @@ class SQLiteBackend(_ReferenceProfileMixin, _SQLiteBase, DatabaseBackend):
     def get_run_info(self, run_id: int) -> dict:
         cur = self._conn.execute(
             'SELECT * FROM analysis_run WHERE id=?', (run_id,))
-        row = dict(cur.fetchone())
+        raw = cur.fetchone()
+        if raw is None:
+            raise KeyError(f'Analysis run not found: {run_id}')
+        row = dict(raw)
         # Backwards-compat read path.  New tables and new rows only carry
         # halfwindow_width; the schema is append-only, though, so old
         # databases still contain the legacy full-width window_width on

@@ -18,6 +18,7 @@
 # beyond Qt which is already required by the application.
 
 from __future__ import annotations
+from html import escape as _html_escape_std
 import math
 from datetime import date
 from .forensicstats import ComparisonResult
@@ -37,7 +38,7 @@ def _fmt_lr(val: float) -> str:
 
 
 def _html_escape(s: str) -> str:
-    return s.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
+    return _html_escape_std(str(s), quote=True)
 
 
 def _build_html(result: ComparisonResult) -> str:

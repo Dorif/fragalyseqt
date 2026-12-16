@@ -92,7 +92,7 @@ def parse_frf(filepath):
         # Keys matched to the Nanophore-05 branch in set_graph_name
         "HCFG3":  b"3130xl", "DySN1":  b"\xd1\xca", "RunN1":  b"run.avt",
         # Sample / standard labels for graph title
-        "SpNm1":  (title or sample).encode("utf-8"),
+        "SpNm1":  (title or sample or "").encode("utf-8"),
         "StdF1":  std_name.encode("utf-8"),
     }
     # Store 1-based ILS channel index for set_ILS_channel routing

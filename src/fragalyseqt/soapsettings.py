@@ -14,7 +14,8 @@
 # along with FragalyseQt. If not, see <https://www.gnu.org/licenses/>.
 
 from json import load as json_load, dump as json_dump
-from os import makedirs
+from os import (O_CREAT, O_TRUNC, O_WRONLY, chmod, fdopen, makedirs,
+                name as _os_name, open as _os_open)
 from os.path import join, isfile
 from platformdirs import user_data_dir
 from pyqtgraph.Qt.QtWidgets import (QDialog, QFormLayout, QSpinBox, QCheckBox,
@@ -44,8 +45,14 @@ def load_soap_settings():
 
 def save_soap_settings(settings):
     makedirs(_USER_DATA, exist_ok=True)
-    with open(_SETTINGS_FILE, 'w') as f:
-        json_dump(settings, f, indent=2)
+    if _os_name == 'posix':
+        fd = _os_open(_SETTINGS_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0o600)
+        with fdopen(fd, 'w', encoding='utf-8') as f:
+            json_dump(settings, f, indent=2)
+        chmod(_SETTINGS_FILE, 0o600)
+    else:
+        with open(_SETTINGS_FILE, 'w', encoding='utf-8') as f:
+            json_dump(settings, f, indent=2)
 
 
 class SOAPSettingsDialog(QDialog):

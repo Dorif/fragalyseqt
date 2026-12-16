@@ -95,7 +95,7 @@ def apply_stutter_filter(peaksizes, peakheights, peakchannels, peakalleles,
     """
     result = list(peakalleles)
     for marker, info in panel.items():
-        stutter = info.get("stutter")
+        stutter = info.get("stutter") or {}
         m_thr = stutter.get("minus")
         p_thr = stutter.get("plus")
         # Skip markers with no stutter data at all.
@@ -139,7 +139,8 @@ def apply_stutter_filter(peaksizes, peakheights, peakchannels, peakalleles,
             h = float(peakheights[i])
             for offset, thr in checks:
                 parent = allele_map.get(round(a + offset, 1))
-                if parent is not None and parent[0] != i and h / parent[1] < thr:
+                if (parent is not None and parent[0] != i
+                        and parent[1] > 0 and h / parent[1] < thr):
                     result[i] = ""
                     break
 
@@ -156,7 +157,8 @@ def apply_stutter_filter(peaksizes, peakheights, peakchannels, peakalleles,
                 sz_ol = float(peaksizes[i])
                 h_ol = float(peakheights[i])
                 for sz_parent, h_parent in typed_by_size:
-                    if sz_parent > sz_ol and h_ol / h_parent < m_thr:
+                    if (sz_parent > sz_ol and h_parent > 0
+                            and h_ol / h_parent < m_thr):
                         result[i] = ""
                         break
 

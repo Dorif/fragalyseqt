@@ -642,9 +642,11 @@ class SOAPServerThread(Thread):
         _SOAPHandler.token = self._token
         _SOAPHandler.wsdl = self._wsdl
         self._server = HTTPServer((self._host, self._port), _SOAPHandler)
-        self._server.serve_forever()
+        self._server.serve_forever(poll_interval=0.1)
 
     def stop(self):
-        if self._server:
-            self._server.shutdown()
-            self._server = None
+        srv = self._server
+        self._server = None
+        if srv is not None:
+            srv.shutdown()
+            srv.server_close()

@@ -59,16 +59,39 @@ class XMLSecurityError(ValueError):
 def _as_text(head):
     """Decode enough of a document to scan its prolog.
 
-    Errors are replaced rather than raised: this is a scan for one ASCII
-    keyword, not a decode of the payload, and the real parser is the one
-    entitled to complain about a broken encoding.
+    Handles UTF-8/UTF-16/UTF-32 both with and without BOM (XML 1.0
+    Appendix F auto-detection) so a hostile document cannot smuggle a
+    ``<!DOCTYPE`` past the scanner by switching to a NUL-interleaved
+    encoding.  Errors are replaced rather than raised: this is a scan
+    for one ASCII keyword, not a decode of the payload, and the real
+    parser is the one entitled to complain about a broken encoding.
     """
     if isinstance(head, str):
         return head
+    if isinstance(head, memoryview):
+        head = head.tobytes()
+    if head[:4] in (b'\xff\xfe\x00\x00', b'\x00\x00\xfe\xff'):
+        trimmed = head[:len(head) - (len(head) % 4)]
+        return trimmed.decode('utf-32', errors='replace')
     if head[:2] in (b'\xff\xfe', b'\xfe\xff'):
-        return head.decode('utf-16', errors='replace')
+        trimmed = head[:len(head) - (len(head) % 2)]
+        return trimmed.decode('utf-16', errors='replace')
     if head[:3] == b'\xef\xbb\xbf':
         return head[3:].decode('utf-8', errors='replace')
+    if len(head) >= 4:
+        if head[1:4] == b'\x00\x00\x00' and head[0] != 0:
+            trimmed = head[:len(head) - (len(head) % 4)]
+            return trimmed.decode('utf-32-le', errors='replace')
+        if head[0:3] == b'\x00\x00\x00' and head[3] != 0:
+            trimmed = head[:len(head) - (len(head) % 4)]
+            return trimmed.decode('utf-32-be', errors='replace')
+    if len(head) >= 2:
+        if head[0] != 0 and head[1] == 0:
+            trimmed = head[:len(head) - (len(head) % 2)]
+            return trimmed.decode('utf-16-le', errors='replace')
+        if head[0] == 0 and head[1] != 0:
+            trimmed = head[:len(head) - (len(head) % 2)]
+            return trimmed.decode('utf-16-be', errors='replace')
     return head.decode('utf-8', errors='replace')
 
 
@@ -79,6 +102,8 @@ def _verdict(head, eof):
     the root element was reached without one, and None when the text ran
     out mid-prolog and more of it is needed to decide.
     """
+    if not isinstance(head, str) and len(head) < 4 and not eof:
+        return None
     text = _as_text(head)
     i, n = 0, len(text)
     while True:
@@ -116,10 +141,20 @@ def _refuse():
         'declaration from the file.')
 
 
+def _refuse_prolog_limit():
+    raise XMLSecurityError(
+        'XML prolog exceeds the maximum allowed size before the root '
+        'element and was refused on security grounds.')
+
+
 def _check_text(data):
     """Guard a document already held in memory."""
-    if _verdict(data[:_PROLOG_LIMIT], eof=True):
+    truncated = len(data) > _PROLOG_LIMIT
+    answer = _verdict(data[:_PROLOG_LIMIT], eof=not truncated)
+    if answer is True:
         _refuse()
+    if answer is None:
+        _refuse_prolog_limit()
 
 
 def _check_stream(fh):
@@ -141,12 +176,15 @@ def _check_stream(fh):
             break
         head = chunk if head is None else head + chunk
         if len(head) >= _PROLOG_LIMIT:
-            answer = _verdict(head, eof=True)
+            has_more = len(head) > _PROLOG_LIMIT or bool(fh.read(1))
+            answer = _verdict(head[:_PROLOG_LIMIT], eof=not has_more)
             break
         answer = _verdict(head, eof=False)
     fh.seek(start)
-    if answer:
+    if answer is True:
         _refuse()
+    if answer is None:
+        _refuse_prolog_limit()
 
 
 def _check_source(source):
