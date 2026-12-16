@@ -75,7 +75,7 @@ fragalyseqt = "fragalyseqt.main:main"
 # The icon ships inside the package: the application loads it relative to
 # its own __file__, so it must be present after a plain `pip install` too,
 # not only in a git checkout.
-fragalyseqt = ["*.xml", "*.wsdl", "*.png", "freqtables/*.json"]
+fragalyseqt = ["*.xml", "*.wsdl", "*.png", "freqtables/*.json", "mutationrates/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
