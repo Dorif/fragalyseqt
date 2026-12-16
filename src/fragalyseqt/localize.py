@@ -269,12 +269,34 @@ def localizefq(iface):
         iface['cmp_contradicting'] = "Contradicting loci: {n}"
         iface['cmp_export_pdf'] = "Export PDF"
         iface['cmp_save_pdf'] = "Save comparison PDF"
-        iface['cmp_export_pdf'] = "Export PDF"
-        iface['cmp_save_pdf'] = "Salvați raportul PDF"
         iface['cmp_export_csv'] = "Export CSV"
         iface['cmp_save_csv'] = "Save comparison CSV"
         iface['cmp_import_codis'] = "Import CODIS XML."
         iface['cmp_codis_imported'] = "{n} profile(s) imported."
+        iface['strider_update_online'] = "Update STRidER Online"
+        iface['strider_update_offline'] = "Import STRidER XML/CSV"
+        iface['strider_updated_msg'] = (
+            "STRidER updated: {n} population table(s) saved.")
+        iface['mut_tab_title'] = "Mutation Rates"
+        iface['freq_tab_title'] = "Frequency Tables"
+        iface['mut_import_offline'] = "Import Mutation Rates"
+        iface['mut_update_online'] = "Update Mutation Rates Online"
+        iface['mut_updated_msg'] = (
+            "Mutation rates saved: {name} ({n} markers).")
+        iface['cmp_estimate_theta'] = "Estimate θ…"
+        iface['cmp_theta_dlg_title'] = "Estimate Balding–Nichols θ (FST)"
+        iface['cmp_theta_empirical'] = (
+            "Empirical FST across loaded populations (Weir–Cockerham)")
+        iface['cmp_theta_small_pop'] = (
+            "Small / isolated population (Ne & migration / drift)")
+        iface['cmp_theta_ne'] = "Effective population size (Ne):"
+        iface['cmp_theta_mig'] = "Migration rate per generation (m):"
+        iface['cmp_theta_gen'] = "Isolation generations (0 = equilibrium):"
+        iface['cmp_account_mut'] = "Account for mutations"
+        iface['cmp_mut_table'] = "Mutation rates:"
+        iface['cmp_mut_none_math'] = "None (mathematical SMM estimate only)"
+        iface['cmp_mut_math_fallback'] = (
+            "Estimate missing locus rates mathematically (SMM)")
     elif "ru" in lang:
         iface['ch_inact_msg'] = "Неактивный канал"
         iface['aboutbtn'] = "О программе"
@@ -508,6 +530,30 @@ def localizefq(iface):
         iface['cmp_save_csv'] = "Сохранить CSV сравнения"
         iface['cmp_import_codis'] = "Импорт CODIS XML."
         iface['cmp_codis_imported'] = "Импортировано профилей: {n}."
+        iface['strider_update_online'] = "Обновить STRidER онлайн"
+        iface['strider_update_offline'] = "Импорт STRidER XML/CSV"
+        iface['strider_updated_msg'] = (
+            "База STRidER обновлена: сохранено таблиц популяций — {n}.")
+        iface['mut_tab_title'] = "Скорости мутаций"
+        iface['freq_tab_title'] = "Таблицы частот"
+        iface['mut_import_offline'] = "Импорт скоростей мутаций"
+        iface['mut_update_online'] = "Обновить скорости мутаций онлайн"
+        iface['mut_updated_msg'] = (
+            "Таблица скоростей мутаций сохранена: {name} (локусов: {n}).")
+        iface['cmp_estimate_theta'] = "Оценить θ…"
+        iface['cmp_theta_dlg_title'] = "Оценка поправки Бэлдинга — Николса θ"
+        iface['cmp_theta_empirical'] = (
+            "Эмпирическая FST по загруженным популяциям (Вейр — Кокерхэм)")
+        iface['cmp_theta_small_pop'] = (
+            "Малая / изолированная популяция (Ne и миграция / дрейф)")
+        iface['cmp_theta_ne'] = "Эффективная численность популяции (Ne):"
+        iface['cmp_theta_mig'] = "Доля мигрантов за поколение (m):"
+        iface['cmp_theta_gen'] = "Поколений изоляции (0 = равновесие):"
+        iface['cmp_account_mut'] = "Учитывать мутации"
+        iface['cmp_mut_table'] = "Скорости мутаций:"
+        iface['cmp_mut_none_math'] = "Без справочника (математическая оценка SMM)"
+        iface['cmp_mut_math_fallback'] = (
+            "Математически оценивать отсутствующие локусы (SMM)")
     elif "ua" in lang:
         iface['ch_inact_msg'] = "Неактивний канал"
         iface['aboutbtn'] = "О програмі"
@@ -744,6 +790,30 @@ def localizefq(iface):
         iface['cmp_save_csv'] = "Зберегти CSV порівняння"
         iface['cmp_import_codis'] = "Імпорт CODIS XML."
         iface['cmp_codis_imported'] = "Імпортовано профілів: {n}."
+        iface['strider_update_online'] = "Оновити STRidER онлайн"
+        iface['strider_update_offline'] = "Імпорт STRidER XML/CSV"
+        iface['strider_updated_msg'] = (
+            "Базу STRidER оновлено: збережено таблиць популяцій — {n}.")
+        iface['mut_tab_title'] = "Швидкості мутацій"
+        iface['freq_tab_title'] = "Таблиці частот"
+        iface['mut_import_offline'] = "Імпорт швидкостей мутацій"
+        iface['mut_update_online'] = "Оновити швидкості мутацій онлайн"
+        iface['mut_updated_msg'] = (
+            "Таблицю швидкостей мутацій збережено: {name} (локусів: {n}).")
+        iface['cmp_estimate_theta'] = "Оцінити θ…"
+        iface['cmp_theta_dlg_title'] = "Оцінка поправки Белдінга — Ніколса θ"
+        iface['cmp_theta_empirical'] = (
+            "Емпірична FST за завантаженими популяціями (Вейр — Кокерхем)")
+        iface['cmp_theta_small_pop'] = (
+            "Мала / ізольована популяція (Ne та міграція / дрейф)")
+        iface['cmp_theta_ne'] = "Ефективна чисельність популяції (Ne):"
+        iface['cmp_theta_mig'] = "Частка мігрантів за покоління (m):"
+        iface['cmp_theta_gen'] = "Поколінь ізоляції (0 = рівновага):"
+        iface['cmp_account_mut'] = "Враховувати мутації"
+        iface['cmp_mut_table'] = "Швидкості мутацій:"
+        iface['cmp_mut_none_math'] = "Без довідника (математична оцінка SMM)"
+        iface['cmp_mut_math_fallback'] = (
+            "Математично оцінювати відсутні локуси (SMM)")
     elif "ro" in lang:
         iface['ch_inact_msg'] = "Canal inactiv"
         iface['aboutbtn'] = "Despre program"
@@ -974,6 +1044,30 @@ def localizefq(iface):
         iface['cmp_save_csv'] = "Salvați CSV comparare"
         iface['cmp_import_codis'] = "Import XML CODIS."
         iface['cmp_codis_imported'] = "{n} profil(e) importate."
+        iface['strider_update_online'] = "Actualizare STRidER online"
+        iface['strider_update_offline'] = "Import STRidER XML/CSV"
+        iface['strider_updated_msg'] = (
+            "STRidER actualizat: {n} tabele de populație salvate.")
+        iface['mut_tab_title'] = "Rate de mutație"
+        iface['freq_tab_title'] = "Tabele de frecvențe"
+        iface['mut_import_offline'] = "Import rate de mutație"
+        iface['mut_update_online'] = "Actualizare rate de mutație online"
+        iface['mut_updated_msg'] = (
+            "Rate de mutație salvate: {name} ({n} markeri).")
+        iface['cmp_estimate_theta'] = "Estimează θ…"
+        iface['cmp_theta_dlg_title'] = "Estimare θ Balding–Nichols (FST)"
+        iface['cmp_theta_empirical'] = (
+            "FST empiric din populațiile încărcate (Weir–Cockerham)")
+        iface['cmp_theta_small_pop'] = (
+            "Populație mică / izolată (Ne și migrație / drift)")
+        iface['cmp_theta_ne'] = "Mărimea efectivă a populației (Ne):"
+        iface['cmp_theta_mig'] = "Rata migrației pe generație (m):"
+        iface['cmp_theta_gen'] = "Generații de izolare (0 = echilibru):"
+        iface['cmp_account_mut'] = "Ia în calcul mutațiile"
+        iface['cmp_mut_table'] = "Rate de mutație:"
+        iface['cmp_mut_none_math'] = "Fără tabel (doar estimare matematică SMM)"
+        iface['cmp_mut_math_fallback'] = (
+            "Estimează matematic locii lipsă (SMM)")
     elif "fr" in lang:
         iface['ch_inact_msg'] = "Canal inactif"
         iface['aboutbtn'] = "Au sujet de"
@@ -1213,6 +1307,31 @@ def localizefq(iface):
         iface['cmp_save_csv'] = "Enregistrer CSV comparaison"
         iface['cmp_import_codis'] = "Importer XML CODIS."
         iface['cmp_codis_imported'] = "{n} profil(s) importé(s)."
+        iface['strider_update_online'] = "Mettre à jour STRidER en ligne"
+        iface['strider_update_offline'] = "Importer STRidER XML/CSV"
+        iface['strider_updated_msg'] = (
+            "STRidER mis à jour : {n} table(s) de population enregistrée(s).")
+        iface['mut_tab_title'] = "Taux de mutation"
+        iface['freq_tab_title'] = "Tables de fréquences"
+        iface['mut_import_offline'] = "Importer taux de mutation"
+        iface['mut_update_online'] = "Mettre à jour taux de mutation en ligne"
+        iface['mut_updated_msg'] = (
+            "Taux de mutation enregistrés : {name} ({n} marqueurs).")
+        iface['cmp_estimate_theta'] = "Estimer θ…"
+        iface['cmp_theta_dlg_title'] = "Estimer θ de Balding–Nichols (FST)"
+        iface['cmp_theta_empirical'] = (
+            "FST empirique sur les populations chargées (Weir–Cockerham)")
+        iface['cmp_theta_small_pop'] = (
+            "Population petite / isolée (Ne et migration / dérive)")
+        iface['cmp_theta_ne'] = "Taille efficace de la population (Ne) :"
+        iface['cmp_theta_mig'] = "Taux de migration par génération (m) :"
+        iface['cmp_theta_gen'] = "Générations d'isolement (0 = équilibre) :"
+        iface['cmp_account_mut'] = "Tenir compte des mutations"
+        iface['cmp_mut_table'] = "Taux de mutation :"
+        iface['cmp_mut_none_math'] = (
+            "Aucune table (estimation mathématique SMM seule)")
+        iface['cmp_mut_math_fallback'] = (
+            "Estimer mathématiquement les locus manquants (SMM)")
     elif "bg" in lang:
         iface['ch_inact_msg'] = "Неактивен канал"
         iface['aboutbtn'] = "Относно програмата"
@@ -1437,6 +1556,31 @@ def localizefq(iface):
         iface['cmp_save_csv'] = "Запази CSV за сравнение"
         iface['cmp_import_codis'] = "Импорт CODIS XML."
         iface['cmp_codis_imported'] = "Импортирани профили: {n}."
+        iface['strider_update_online'] = "Обнови STRidER онлайн"
+        iface['strider_update_offline'] = "Импорт на STRidER XML/CSV"
+        iface['strider_updated_msg'] = (
+            "STRidER е обновен: записани таблици на популации — {n}.")
+        iface['mut_tab_title'] = "Честоти на мутации"
+        iface['freq_tab_title'] = "Честотни таблици"
+        iface['mut_import_offline'] = "Импорт на честоти на мутации"
+        iface['mut_update_online'] = "Обнови честоти на мутации онлайн"
+        iface['mut_updated_msg'] = (
+            "Записана таблица на мутации: {name} ({n} маркера).")
+        iface['cmp_estimate_theta'] = "Оцени θ…"
+        iface['cmp_theta_dlg_title'] = "Оценка на θ на Балдинг–Никълс (FST)"
+        iface['cmp_theta_empirical'] = (
+            "Емпирична FST по заредените популации (Уеър–Кокерхам)")
+        iface['cmp_theta_small_pop'] = (
+            "Малка / изолирана популация (Ne и миграция / дрейф)")
+        iface['cmp_theta_ne'] = "Ефективен размер на популацията (Ne):"
+        iface['cmp_theta_mig'] = "Скорост на миграция на поколение (m):"
+        iface['cmp_theta_gen'] = "Поколения изолация (0 = равновесие):"
+        iface['cmp_account_mut'] = "Отчитане на мутации"
+        iface['cmp_mut_table'] = "Честоти на мутации:"
+        iface['cmp_mut_none_math'] = (
+            "Без таблица (само математическа оценка SMM)")
+        iface['cmp_mut_math_fallback'] = (
+            "Математическа оценка за липсващи локуси (SMM)")
     elif "de" in lang:
         iface['ch_inact_msg'] = "Inaktiver Kanal"
         iface['aboutbtn'] = "Über das Programm"
@@ -1675,6 +1819,31 @@ def localizefq(iface):
         iface['cmp_save_csv'] = "Vergleichs-CSV speichern"
         iface['cmp_import_codis'] = "CODIS XML importieren."
         iface['cmp_codis_imported'] = "{n} Profil(e) importiert."
+        iface['strider_update_online'] = "STRidER online aktualisieren"
+        iface['strider_update_offline'] = "STRidER XML/CSV importieren"
+        iface['strider_updated_msg'] = (
+            "STRidER aktualisiert: {n} Populationstabelle(n) gespeichert.")
+        iface['mut_tab_title'] = "Mutationsraten"
+        iface['freq_tab_title'] = "Frequenztabellen"
+        iface['mut_import_offline'] = "Mutationsraten importieren"
+        iface['mut_update_online'] = "Mutationsraten online aktualisieren"
+        iface['mut_updated_msg'] = (
+            "Mutationsraten gespeichert: {name} ({n} Marker).")
+        iface['cmp_estimate_theta'] = "θ schätzen…"
+        iface['cmp_theta_dlg_title'] = "Balding–Nichols θ (FST) schätzen"
+        iface['cmp_theta_empirical'] = (
+            "Empirischer FST über geladene Populationen (Weir–Cockerham)")
+        iface['cmp_theta_small_pop'] = (
+            "Kleine / isolierte Population (Ne & Migration / Drift)")
+        iface['cmp_theta_ne'] = "Effektive Populationsgröße (Ne):"
+        iface['cmp_theta_mig'] = "Migrationsrate pro Generation (m):"
+        iface['cmp_theta_gen'] = "Isolationsgenerationen (0 = Gleichgewicht):"
+        iface['cmp_account_mut'] = "Mutationen berücksichtigen"
+        iface['cmp_mut_table'] = "Mutationsraten:"
+        iface['cmp_mut_none_math'] = (
+            "Keine Tabelle (nur mathematische SMM-Schätzung)")
+        iface['cmp_mut_math_fallback'] = (
+            "Fehlende Loci mathematisch schätzen (SMM)")
     elif "zh" in lang:  # Покрывает zh_CN, zh_TW, zh_HK. Можно уточнить до "zh_CN" при необходимости
         iface['ch_inact_msg'] = "未启用通道 "
         iface['aboutbtn'] = "关于 "
@@ -1862,3 +2031,22 @@ def localizefq(iface):
         iface['cmp_save_csv'] = "保存比较 CSV "
         iface['cmp_import_codis'] = "导入 CODIS XML. "
         iface['cmp_codis_imported'] = "已导入 {n} 个图谱。 "
+        iface['strider_update_online'] = "在线更新 STRidER"
+        iface['strider_update_offline'] = "导入 STRidER XML/CSV"
+        iface['strider_updated_msg'] = "STRidER 已更新：已保存 {n} 张群体频率表。"
+        iface['mut_tab_title'] = "突变率表"
+        iface['freq_tab_title'] = "等位基因频率表"
+        iface['mut_import_offline'] = "导入突变率表"
+        iface['mut_update_online'] = "在线更新突变率表"
+        iface['mut_updated_msg'] = "突变率表已保存：{name}（{n} 个基因座）。"
+        iface['cmp_estimate_theta'] = "估算 θ…"
+        iface['cmp_theta_dlg_title'] = "估算 Balding–Nichols θ (FST)"
+        iface['cmp_theta_empirical'] = "基于已加载群体的经验 FST (Weir–Cockerham)"
+        iface['cmp_theta_small_pop'] = "小群体 / 隔离群体 (Ne 与迁移 / 漂变)"
+        iface['cmp_theta_ne'] = "有效群体大小 (Ne)："
+        iface['cmp_theta_mig'] = "每代迁移率 (m)："
+        iface['cmp_theta_gen'] = "隔离代数（0 = 平衡态）："
+        iface['cmp_account_mut'] = "考虑突变"
+        iface['cmp_mut_table'] = "突变率参考表："
+        iface['cmp_mut_none_math'] = "不使用参考表（仅 SMM 数学估算）"
+        iface['cmp_mut_math_fallback'] = "对缺失基因座进行 SMM 数学估算"

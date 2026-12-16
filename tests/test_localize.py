@@ -147,3 +147,34 @@ def test_no_version_number_is_hardcoded_in_localize():
     assert not re.findall(r'\d+\.\d+\.\d+', source), (
         'a release version looks hardcoded in localize.py -- '
         'interpolate fragalyseqt.__version__ instead')
+
+
+@pytest.mark.parametrize('lang', NEUTRAL_LOCALES + TRANSLATED_LOCALES)
+def test_keys_used_by_strider_mutations_and_theta_exist(lang, monkeypatch):
+    msg = _localize(monkeypatch, lang)
+    for key in (
+        'strider_update_online',
+        'strider_update_offline',
+        'strider_updated_msg',
+        'mut_tab_title',
+        'freq_tab_title',
+        'mut_import_offline',
+        'mut_update_online',
+        'mut_updated_msg',
+        'cmp_estimate_theta',
+        'cmp_theta_dlg_title',
+        'cmp_theta_empirical',
+        'cmp_theta_small_pop',
+        'cmp_theta_ne',
+        'cmp_theta_mig',
+        'cmp_theta_gen',
+        'cmp_account_mut',
+        'cmp_mut_table',
+        'cmp_mut_none_math',
+        'cmp_mut_math_fallback',
+    ):
+        assert key in msg, f'{key} missing for LANG={lang!r}'
+        assert msg[key].strip(), f'{key} is empty for LANG={lang!r}'
+    assert '{n}' in msg['strider_updated_msg']
+    assert '{name}' in msg['mut_updated_msg']
+    assert '{n}' in msg['mut_updated_msg']

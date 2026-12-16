@@ -30,10 +30,15 @@ from __future__ import annotations
 from csv import writer
 from io import StringIO
 from math import log10
-from .forensicstats import (AlleleCall, Relationship, RELATIONSHIPS, locus_ki,
+from .forensicstats import (AlleleCall, Relationship, locus_ki,
+                            locus_ki_with_mutation, resolve_locus_mutation_spec,
                             locus_rmp, verbal_conclusion, ComparisonResult,
-                            LocusResult,)
-from .freqdb import FrequencyTable, get_allele_freq, _normalize_allele
+                            LocusResult, DEFAULT_EFFECTIVE_POP_SIZE,)
+from .freqdb import (FrequencyTable, MutationRateTable,
+                     classify_allele_lookup, parse_pooled_allele,
+                     allele_compatible_with_pooled,
+                     STRIDER_SHORT_BIN, STRIDER_LONG_BIN,
+                     _normalize_allele)
 
 
 _SEX_MARKERS = frozenset(['amel', 'amelogenin'])
@@ -63,6 +68,118 @@ def _resolve(index: dict[str, str], marker: str) -> str | None:
     return index.get(_norm_marker(marker))
 
 
+def _canonical_allele(allele: str) -> str:
+    """Normalise allele for statistical lookup/comparison, collapsing '<X'/'1'
+    to STRIDER_SHORT_BIN ('1') and '>X'/'99' to STRIDER_LONG_BIN ('99').
+    """
+    side, _ = parse_pooled_allele(allele)
+    if side == 'short':
+        return STRIDER_SHORT_BIN
+    if side == 'long':
+        return STRIDER_LONG_BIN
+    return _normalize_allele(allele)
+
+
+def _pooled_bin_note(sources: set[str]) -> str:
+    parts: list[str] = []
+    if 'pooled_short' in sources:
+        parts.append('pooled <min bin (1)')
+    if 'pooled_long' in sources:
+        parts.append('pooled >max bin (99)')
+    return ', '.join(parts)
+
+
+def _append_note(base: str, extra: str) -> str:
+    if not extra:
+        return base
+    if not base:
+        return extra
+    return f'{base}; {extra}'
+
+
+def _identity_genotype_status(
+        g1: tuple[str, str],
+        g2: tuple[str, str],
+        marker_freqs: dict[str, float] | None,
+) -> str:
+    """Classify genotype pair for identity comparison with STRidER pooled bins.
+
+    Returns:
+      - ``'match'``: exact match after normalisation (including same-side
+        pooled designations like ``'1'`` and ``'<5'``)
+      - ``'unresolved_short'`` / ``'unresolved_long'`` / ``'unresolved_pooled'``:
+        one profile carries a pooled code and the other carries a concrete
+        allele compatible with that tail bin (not a genetic exclusion, but
+        allele identity cannot be established)
+      - ``'mismatch'``: genuine genetic contradiction (exclusion)
+    """
+    c1 = (_canonical_allele(g1[0]), _canonical_allele(g1[1]))
+    c2 = (_canonical_allele(g2[0]), _canonical_allele(g2[1]))
+    if sorted(c1) == sorted(c2):
+        return 'match'
+
+    def _pair_compat(x: str, y: str) -> str | None:
+        cx, cy = _canonical_allele(x), _canonical_allele(y)
+        if cx == cy:
+            return 'exact'
+        sx, _ = parse_pooled_allele(x)
+        sy, _ = parse_pooled_allele(y)
+        if sx is not None and sy is None:
+            if allele_compatible_with_pooled(y, x, marker_freqs):
+                return sx
+        elif sy is not None and sx is None:
+            if allele_compatible_with_pooled(x, y, marker_freqs):
+                return sy
+        return None
+
+    for pairing in (((g1[0], g2[0]), (g1[1], g2[1])),
+                    ((g1[0], g2[1]), (g1[1], g2[0]))):
+        r0 = _pair_compat(*pairing[0])
+        r1 = _pair_compat(*pairing[1])
+        if r0 is not None and r1 is not None:
+            sides = {r for r in (r0, r1) if r in ('short', 'long')}
+            if sides == {'short'}:
+                return 'unresolved_short'
+            if sides == {'long'}:
+                return 'unresolved_long'
+            return 'unresolved_pooled'
+    return 'mismatch'
+
+
+def _kinship_pooled_ambiguity(
+        g1: tuple[str, str],
+        g2: tuple[str, str],
+        marker_freqs: dict[str, float] | None,
+) -> str | None:
+    """Detect ambiguous allele sharing between a pooled designation ('1'/'99'/
+    '<X'/'>X') in one profile and a concrete tail allele in the other profile.
+    """
+    sides: set[str] = set()
+    for x in g1:
+        sx, _ = parse_pooled_allele(x)
+        if sx is None:
+            continue
+        for y in g2:
+            if parse_pooled_allele(y)[0] is None and allele_compatible_with_pooled(
+                    y, x, marker_freqs):
+                sides.add(sx)
+    for y in g2:
+        sy, _ = parse_pooled_allele(y)
+        if sy is None:
+            continue
+        for x in g1:
+            if parse_pooled_allele(x)[0] is None and allele_compatible_with_pooled(
+                    x, y, marker_freqs):
+                sides.add(sy)
+    if not sides:
+        return None
+    if sides == {'short'}:
+        return 'pooled <min allele — unresolved'
+    if sides == {'long'}:
+        return 'pooled >max allele — unresolved'
+    return 'pooled tail allele — unresolved'
+
+
 def allele_calls_from_state(state) -> list[AlleleCall]:
     by_marker: dict[str, list[tuple[str, float]]] = {}
     for allele_str, height in zip(state.peakalleles, state.peakheights):
@@ -90,8 +207,11 @@ def allele_calls_from_state(state) -> list[AlleleCall]:
 
 
 def compare_identity(calls_q: list[AlleleCall], calls_r: list[AlleleCall],
-                     table: FrequencyTable, theta: float = 0.0,
+                     table: FrequencyTable, theta: float | None = None,
+                     theta_source: str = '',
                      ) -> ComparisonResult:
+    if theta is None:
+        theta = float(table.theta)
     map_q = {c.marker: c for c in calls_q}
     map_r = {c.marker: c for c in calls_r}
     n_only_q = len(set(map_q) - set(map_r))
@@ -110,33 +230,58 @@ def compare_identity(calls_q: list[AlleleCall], calls_r: list[AlleleCall],
         tkey = _resolve(idx, marker)
         if tkey is None:
             note = _absent_note(marker)
-            alleles_q = frozenset([a1q, a2q])
-            alleles_r = frozenset([a1r, a2r])
+            status = _identity_genotype_status((a1q, a2q), (a1r, a2r), None)
             if note == 'sex marker':
-                if alleles_q != alleles_r:
+                if status == 'mismatch':
                     note = 'sex marker — sex discordance'
-            elif alleles_q != alleles_r:
+            elif status == 'mismatch':
                 note += ' — profile mismatch'
+            elif status != 'match':
+                note += ' — pooled tail allele unresolved'
             loci.append(LocusResult(marker, (a1q, q.allele2), (a1r, r.allele2),
                                     table.min_freq, None, 0.0, False, note))
             continue
 
-        p1 = get_allele_freq(table, tkey, a1q)
-        p2 = get_allele_freq(table, tkey, a2q) if a2q != a1q else None
+        marker_freqs = table.markers.get(tkey)
+        p1, src1 = classify_allele_lookup(table, tkey, a1q)
+        if _canonical_allele(a2q) != _canonical_allele(a1q):
+            p2, src2 = classify_allele_lookup(table, tkey, a2q)
+        else:
+            p2, src2 = None, src1
+        _, src1r = classify_allele_lookup(table, tkey, a1r)
+        _, src2r = classify_allele_lookup(table, tkey, a2r)
+        pooled_note = _pooled_bin_note({src1, src2, src1r, src2r})
 
-        if {a1q, a2q} != {a1r, a2r}:
-            rmp = locus_rmp(table, tkey, a1q, a2q, theta)
-            loci.append(LocusResult(marker, (a1q, q.allele2), (a1r, r.allele2),
-                                    p1, p2, 1.0 / rmp if rmp > 0 else 0.0,
-                                    False, 'profile mismatch'))
+        status = _identity_genotype_status((a1q, a2q), (a1r, a2r), marker_freqs)
+        if status == 'mismatch':
+            rmp = locus_rmp(table, tkey, _canonical_allele(a1q),
+                            _canonical_allele(a2q), theta)
+            loci.append(LocusResult(
+                marker, (a1q, q.allele2), (a1r, r.allele2),
+                p1, p2, 1.0 / rmp if rmp > 0 else 0.0,
+                False, _append_note('profile mismatch', pooled_note)))
             continue
 
-        rmp = locus_rmp(table, tkey, a1q, a2q, theta)
+        if status != 'match':
+            if status == 'unresolved_short':
+                unres_note = 'pooled <min allele — unresolved'
+            elif status == 'unresolved_long':
+                unres_note = 'pooled >max allele — unresolved'
+            else:
+                unres_note = 'pooled tail allele — unresolved'
+            loci.append(LocusResult(
+                marker, (a1q, q.allele2), (a1r, r.allele2),
+                p1, p2, 0.0, False, unres_note))
+            continue
+
+        rmp = locus_rmp(table, tkey, _canonical_allele(a1q),
+                        _canonical_allele(a2q), theta)
         lr = 1.0 / rmp if rmp > 0 else float('inf')
         loci.append(LocusResult(marker, (a1q, q.allele2), (a1r, r.allele2),
-                                p1, p2, lr, True, ''))
+                                p1, p2, lr, True, pooled_note))
 
-    return _build_result('identity', None, table, loci, n_only_q, n_only_r)
+    return _build_result('identity', None, table, loci, n_only_q, n_only_r,
+                         theta=theta, theta_source=theta_source)
 
 
 def compare_kinship(
@@ -144,8 +289,16 @@ def compare_kinship(
         calls2: list[AlleleCall],
         table: FrequencyTable,
         rel: Relationship,
-        theta: float = 0.0,
+        theta: float | None = None,
+        *,
+        account_mutations: bool = False,
+        mutation_table: MutationRateTable | None = None,
+        allow_math_fallback: bool = True,
+        effective_pop_size: float = DEFAULT_EFFECTIVE_POP_SIZE,
+        theta_source: str = '',
 ) -> ComparisonResult:
+    if theta is None:
+        theta = float(table.theta)
     map1 = {c.marker: c for c in calls1}
     map2 = {c.marker: c for c in calls2}
     n_only_q = len(set(map1) - set(map2))
@@ -153,6 +306,9 @@ def compare_kinship(
     idx = _marker_index(table)
 
     loci: list[LocusResult] = []
+    used_sources: set[str] = set()
+    n_mutated = 0
+
     for marker in sorted(set(map1) & set(map2)):
         c1 = map1[marker]
         c2 = map2[marker]
@@ -173,18 +329,84 @@ def compare_kinship(
                                     0.0, False, note))
             continue
 
-        p1 = get_allele_freq(table, tkey, c1.allele1)
-        p2 = get_allele_freq(table, tkey, c1.allele2) if c1.allele2 else None
+        marker_freqs = table.markers.get(tkey)
+        p1, src1 = classify_allele_lookup(table, tkey, c1.allele1)
+        if c1.allele2:
+            p2, src2 = classify_allele_lookup(table, tkey, c1.allele2)
+        else:
+            p2, src2 = None, src1
+        _, src3 = classify_allele_lookup(table, tkey, a2[0])
+        _, src4 = classify_allele_lookup(table, tkey, a2[1])
+        pooled_note = _pooled_bin_note({src1, src2, src3, src4})
 
-        ki = locus_ki(table, tkey, a1, a2, rel, theta)
-        loci.append(LocusResult(marker, a1, a2, p1, p2, ki, True, ''))
+        ambig_note = _kinship_pooled_ambiguity(a1, a2, marker_freqs)
+        if ambig_note is not None:
+            loci.append(LocusResult(marker, a1, a2, p1, p2, 0.0, False,
+                                    ambig_note))
+            continue
 
-    return _build_result('kinship', rel.name, table, loci, n_only_q, n_only_r)
+        ca1 = (_canonical_allele(a1[0]), _canonical_allele(a1[1]))
+        ca2 = (_canonical_allele(a2[0]), _canonical_allele(a2[1]))
+
+        note = ''
+        if account_mutations:
+            spec, src_tag = resolve_locus_mutation_spec(
+                table, tkey,
+                mutation_table=mutation_table,
+                allow_math_fallback=allow_math_fallback,
+                ne=effective_pop_size,
+            )
+            if spec is not None:
+                used_sources.add(src_tag)
+                ki = locus_ki_with_mutation(
+                    table, tkey, ca1, ca2, rel, theta, mutation_spec=spec)
+                n_shared = len(set(ca1) & set(ca2))
+                src_lbl = 'math SMM' if src_tag == 'estimated' else 'table'
+                if n_shared == 0 and rel.k1 + rel.k2 > 0:
+                    n_mutated += 1
+                    note = f'mutation (μ={spec.rate:.4g}, {src_lbl})'
+                elif src_tag == 'estimated':
+                    note = f'μ≈{spec.rate:.4g} (math SMM)'
+            else:
+                ki = locus_ki(table, tkey, ca1, ca2, rel, theta)
+                note = 'no mutation rate'
+        else:
+            ki = locus_ki(table, tkey, ca1, ca2, rel, theta)
+
+        loci.append(LocusResult(marker, a1, a2, p1, p2, ki, True,
+                                _append_note(note, pooled_note)))
+
+    mut_source = ''
+    if account_mutations:
+        if used_sources == {'table'}:
+            mut_source = (mutation_table.name
+                          if mutation_table is not None else 'Mutation table')
+        elif used_sources == {'estimated'}:
+            mut_source = 'Mathematical SMM estimate (Ohta-Kimura)'
+        elif 'table' in used_sources and 'estimated' in used_sources:
+            t_lbl = (mutation_table.name
+                     if mutation_table is not None else 'Mutation table')
+            mut_source = f'{t_lbl} + Mathematical SMM fallback'
+
+    return _build_result(
+        'kinship', rel.name, table, loci, n_only_q, n_only_r,
+        theta=theta,
+        theta_source=theta_source,
+        mutations_enabled=account_mutations,
+        mutation_source=mut_source,
+        n_mutated=n_mutated,
+    )
 
 
 def _build_result(mode: str, relationship: str | None, table: FrequencyTable,
                   loci: list[LocusResult],
-                  n_only_q: int = 0, n_only_r: int = 0) -> ComparisonResult:
+                  n_only_q: int = 0, n_only_r: int = 0,
+                  *,
+                  theta: float = 0.0,
+                  theta_source: str = '',
+                  mutations_enabled: bool = False,
+                  mutation_source: str = '',
+                  n_mutated: int = 0) -> ComparisonResult:
     included = [locus for locus in loci if locus.included]
     n_excl = len(loci) - len(included)
 
@@ -215,7 +437,11 @@ def _build_result(mode: str, relationship: str | None, table: FrequencyTable,
                             log10_stat=lg, n_loci=len(included),
                             n_excluded=n_excl,
                             verbal_scale=verbal_conclusion(lg), loci=loci,
-                            n_only_q=n_only_q, n_only_r=n_only_r)
+                            n_only_q=n_only_q, n_only_r=n_only_r,
+                            theta=theta, theta_source=theta_source,
+                            mutations_enabled=mutations_enabled,
+                            mutation_source=mutation_source,
+                            n_mutated=n_mutated)
 
 
 def search_profiles(db, calls: list[AlleleCall]) -> list[dict]:
@@ -281,6 +507,16 @@ def export_comparison_csv(result: ComparisonResult) -> str:
     if result.relationship:
         w.writerow(['relationship', result.relationship])
     w.writerow(['freq_table', result.freq_table])
+    w.writerow(['theta', f'{result.theta:.6f}'])
+    if result.theta_source:
+        w.writerow(['theta_source', result.theta_source])
+    if result.mode == 'kinship':
+        w.writerow(['mutations_enabled',
+                    'yes' if result.mutations_enabled else 'no'])
+        if result.mutation_source:
+            w.writerow(['mutation_source', result.mutation_source])
+        if result.mutations_enabled:
+            w.writerow(['n_mutated', result.n_mutated])
     w.writerow(['combined_stat', result.combined_stat])
     w.writerow(['log10_stat', result.log10_stat])
     w.writerow(['verbal_scale', result.verbal_scale])

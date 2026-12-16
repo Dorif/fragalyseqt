@@ -916,6 +916,20 @@ class SOAPBridge(QObject):
 
         return self._run_in_main_thread(_do)
 
+    def _load_mutation_rate_table_by_name(self, name: str):
+        from .fragalyseqt import _MUTATIONRATES_DIR
+        from .freqdb import (list_mutation_rate_tables,
+                             load_mutation_rate_table,
+                             load_bundled_mutation_rates)
+        for path in list_mutation_rate_tables(_MUTATIONRATES_DIR):
+            t = load_mutation_rate_table(path)
+            if t.name == name:
+                return t
+        bundled = load_bundled_mutation_rates()
+        if bundled.name == name:
+            return bundled
+        raise ValueError(f'Mutation rate table not found: {name!r}')
+
     def compare_identity(self, params: dict):
         from .comparison import compare_identity
         with self._lock:
@@ -932,8 +946,10 @@ class SOAPBridge(QObject):
             theta_raw = params.get('theta')
             theta = (float(theta_raw)
                      if theta_raw is not None and str(theta_raw).strip() != ''
-                     else 0.01)
-            return compare_identity(calls_q, calls_r, table, theta)
+                     else float(table.theta))
+            theta_source = (params.get('theta_source') or '').strip()
+            return compare_identity(
+                calls_q, calls_r, table, theta, theta_source=theta_source)
 
     def export_identity_pdf(self, params: dict) -> str:
         return self._result_to_pdf_b64(self.compare_identity(params))
@@ -944,6 +960,7 @@ class SOAPBridge(QObject):
     def compare_kinship(self, params: dict):
         from .comparison import compare_kinship
         from .forensicstats import RELATIONSHIPS
+        from .freqdb import load_bundled_mutation_rates
         with self._lock:
             calls1 = self._get_calls_soap(
                 params.get('session_id_q'), params.get('profile_id_q'),
@@ -958,12 +975,33 @@ class SOAPBridge(QObject):
             theta_raw = params.get('theta')
             theta = (float(theta_raw)
                      if theta_raw is not None and str(theta_raw).strip() != ''
-                     else 0.01)
+                     else float(table.theta))
+            theta_source = (params.get('theta_source') or '').strip()
             rel_name = params.get('relationship') or 'Unrelated'
             if rel_name not in RELATIONSHIPS:
                 raise ValueError(f'Unknown relationship: {rel_name!r}')
+            acct_raw = params.get('account_mutations')
+            acct_mut = str(acct_raw).strip().lower() in ('1', 'true', 'yes')
+            mut_table = None
+            if acct_mut:
+                mt_name = (params.get('mutation_table') or '').strip()
+                if mt_name.lower() in ('none', 'math', 'smm'):
+                    mut_table = None
+                elif mt_name:
+                    mut_table = self._load_mutation_rate_table_by_name(mt_name)
+                else:
+                    mut_table = load_bundled_mutation_rates()
+            fb_raw = params.get('allow_math_fallback')
+            allow_fb = (True if fb_raw is None or str(fb_raw).strip() == ''
+                        else str(fb_raw).strip().lower()
+                        not in ('0', 'false', 'no'))
             return compare_kinship(
-                calls1, calls2, table, RELATIONSHIPS[rel_name], theta)
+                calls1, calls2, table, RELATIONSHIPS[rel_name], theta,
+                account_mutations=acct_mut,
+                mutation_table=mut_table,
+                allow_math_fallback=allow_fb,
+                theta_source=theta_source,
+            )
 
     def store_ref_profile(self, params: dict) -> int:
         from .refprofile import ReferenceProfile, store_profile

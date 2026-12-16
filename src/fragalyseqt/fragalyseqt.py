@@ -79,6 +79,8 @@ _USER_DATA = user_data_dir('fragalyseqt', appauthor=False)
 _PANEL_LIBRARY = join(_USER_DATA, 'panels.json')
 _FREQTABLES_DIR = join(_USER_DATA, 'freqtables')
 _BUNDLED_FREQTABLES = join(dirname(__file__), 'freqtables')
+_MUTATIONRATES_DIR = join(_USER_DATA, 'mutationrates')
+_BUNDLED_MUTATIONRATES = join(dirname(__file__), 'mutationrates')
 _SIZESTANDARDS = join(_USER_DATA, 'sizestandards.xml')
 _SIZESTANDARDS_DEFAULT = join(dirname(__file__), 'sizestandards.xml')
 _CASEWORK_DB_PATH = join(_USER_DATA, 'casework.db')
@@ -93,6 +95,13 @@ if isdir(_BUNDLED_FREQTABLES):
                                                         _fname)):
             copy2(join(_BUNDLED_FREQTABLES, _fname), join(_FREQTABLES_DIR,
                                                           _fname))
+makedirs(_MUTATIONRATES_DIR, exist_ok=True)
+if isdir(_BUNDLED_MUTATIONRATES):
+    for _fname in listdir(_BUNDLED_MUTATIONRATES):
+        if _fname.endswith('.json') and not isfile(join(_MUTATIONRATES_DIR,
+                                                        _fname)):
+            copy2(join(_BUNDLED_MUTATIONRATES, _fname),
+                  join(_MUTATIONRATES_DIR, _fname))
 size_standards = {
     e.get('name'): {
         'channel': e.get('channel'),
@@ -2182,7 +2191,9 @@ class Ui_MainWindow(object):
             w.writerows(peak_data)
 
     def show_freq_tables(self):
-        dlg = FreqTableManagerDialog(_FREQTABLES_DIR, ifacemsg, parent=self)
+        dlg = FreqTableManagerDialog(
+            _FREQTABLES_DIR, ifacemsg, parent=self,
+            mutationrates_dir=_MUTATIONRATES_DIR)
         dlg.exec()
 
     def show_ref_profiles(self):
@@ -2449,7 +2460,8 @@ class Ui_MainWindow(object):
             return
         dlg = ComparisonDialog(self.file_states, tab_names,
                                _FREQTABLES_DIR, ifacemsg,
-                               sources=sources, parent=self)
+                               sources=sources, parent=self,
+                               mutationrates_dir=_MUTATIONRATES_DIR)
         dlg.exec()
 
     def export_codis(self):

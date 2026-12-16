@@ -372,3 +372,155 @@ class TestSearchWithoutOpenFiles:
         assert origin in {(r['source'], r['id']) for r in results}
         assert origin not in {(r['source'], r['id']) for r in kept}
         assert kept, 'the other database still has a genuine match'
+
+
+class TestExpandedThetaAndEstimatorDialog:
+    def test_theta_spinbox_supports_isolated_populations(self, qapp, iface):
+        from fragalyseqt.forensicstats import THETA_SPINBOX_MAX
+        dlg = _dialog(iface)
+        assert THETA_SPINBOX_MAX >= 0.25
+        assert dlg._theta_spin.maximum() == pytest.approx(THETA_SPINBOX_MAX)
+        dlg._theta_spin.setValue(0.18)
+        assert dlg._theta_spin.value() == pytest.approx(0.18)
+
+    def test_theta_estimator_dialog_empirical_and_small_pop(self, qapp, iface):
+        from fragalyseqt.comparisondialog import ThetaEstimatorDialog
+        dlg = _dialog(iface)
+        est_dlg = ThetaEstimatorDialog(list(dlg._tables.values()), iface)
+        # Shipped tables include multiple subpopulations so empirical FST works
+        assert est_dlg._emp_radio.isEnabled()
+        assert est_dlg._emp_radio.isChecked()
+        assert est_dlg.estimated_theta is not None
+        assert 0.0 <= est_dlg.estimated_theta <= 0.15
+        assert 'Weir' in est_dlg.estimated_source
+
+        # Switch to isolated / small population mode (equilibrium island model)
+        est_dlg._iso_radio.setChecked(True)
+        est_dlg._ne_spin.setValue(50)
+        est_dlg._mig_spin.setValue(0.01)
+        est_dlg._gen_spin.setValue(0)
+        assert est_dlg.estimated_theta == pytest.approx(1.0 / (1.0 + 4 * 50 * 0.01))
+        assert 'island' in est_dlg.estimated_source
+
+        # Switch to pure-drift isolation generations
+        est_dlg._gen_spin.setValue(25)
+        expected_drift = 1.0 - (1.0 - 1.0 / (2.0 * 50)) ** 25
+        assert est_dlg.estimated_theta == pytest.approx(expected_drift)
+        assert 'drift' in est_dlg.estimated_source
+
+    def test_theta_spinbox_picks_up_selected_table_theta(
+            self, qapp, iface, tmp_path):
+        from fragalyseqt.comparisondialog import ComparisonDialog
+        from fragalyseqt.freqdb import FrequencyTable, save_freq_table
+
+        ft_dir = tmp_path / 'freqtables'
+        t1 = FrequencyTable(
+            name='Alpha Pop', panel='', population='Alpha',
+            markers={'D3S1358': {'15': 0.5, '17': 0.5}},
+            theta=0.035,
+        )
+        t2 = FrequencyTable(
+            name='Beta Isolate', panel='', population='Beta',
+            markers={'D3S1358': {'15': 0.5, '17': 0.5}},
+            theta=0.12,
+        )
+        save_freq_table(t1, str(ft_dir / 'alpha.json'))
+        save_freq_table(t2, str(ft_dir / 'beta.json'))
+
+        dlg = ComparisonDialog([], [], str(ft_dir), iface)
+        # Initial selection applies the selected table's theta
+        assert dlg._table_combo.currentText() == 'Alpha Pop'
+        assert dlg._theta_spin.value() == pytest.approx(0.035)
+
+        # Simulate an estimator source, then switch table -> updates theta & clears source
+        dlg._theta_source = 'manual estimate'
+        beta_idx = dlg._table_combo.findText('Beta Isolate')
+        assert beta_idx >= 0
+        dlg._table_combo.setCurrentIndex(beta_idx)
+        assert dlg._theta_spin.value() == pytest.approx(0.12)
+        assert dlg._theta_source == ''
+
+        # Switching back restores Alpha Pop's theta
+        alpha_idx = dlg._table_combo.findText('Alpha Pop')
+        dlg._table_combo.setCurrentIndex(alpha_idx)
+        assert dlg._theta_spin.value() == pytest.approx(0.035)
+
+
+class TestKinshipMutationsAndManagerDialog:
+    def test_kinship_dialog_rescues_single_step_mutation_with_bundled_and_math(
+            self, qapp, iface, db):
+        parent_calls = [
+            AlleleCall('D3S1358', '15', '17'),
+            AlleleCall('vWA', '16', '18'),
+            AlleleCall('FGA', '22', '24'),
+        ]
+        # Child carries 1-step mutation at FGA (23 instead of 22/24)
+        child_calls = [
+            AlleleCall('D3S1358', '15', '16'),
+            AlleleCall('vWA', '18', '19'),
+            AlleleCall('FGA', '23', '26'),
+        ]
+        store_profile(db, ReferenceProfile(
+            name='Parent', role='Reference', notes=None, calls=parent_calls))
+        store_profile(db, ReferenceProfile(
+            name='Child', role='Reference', notes=None, calls=child_calls))
+
+        dlg = _dialog(iface, db=db)
+        dlg._mode_ki.setChecked(True)
+        dlg._rel_combo.setCurrentText('Parent-Child')
+
+        # Bundled mutation table is loaded by default and rescues the mutation
+        assert dlg._mut_check.isChecked()
+        assert dlg._mut_combo.count() >= 2
+        dlg._calculate()
+        res_tbl = dlg._last_result
+        assert res_tbl is not None
+        assert res_tbl.mutations_enabled is True
+        assert res_tbl.n_mutated == 1
+        assert res_tbl.combined_stat > 0.0
+
+        # Switching to "None (mathematical SMM estimate only)" still rescues
+        math_idx = next(
+            i for i in range(dlg._mut_combo.count())
+            if dlg._mut_combo.itemData(i) is None
+        )
+        dlg._mut_combo.setCurrentIndex(math_idx)
+        dlg._calculate()
+        res_math = dlg._last_result
+        assert res_math.combined_stat > 0.0
+        assert 'SMM' in res_math.mutation_source
+
+        # Turning off mutations gives strict exclusion (KI = 0)
+        dlg._mut_check.setChecked(False)
+        dlg._calculate()
+        assert dlg._last_result.combined_stat == 0.0
+
+    def test_freq_table_manager_shows_tabs_and_bundled_mutations(
+            self, qapp, iface, tmp_path):
+        from fragalyseqt.freqtablemanager import FreqTableManagerDialog
+        from fragalyseqt.freqdb import update_strider_offline, update_mutation_rates_offline
+
+        ft_dir = tmp_path / 'freqtables'
+        mr_dir = tmp_path / 'mutationrates'
+        xml_file = tmp_path / 'strider.xml'
+        xml_file.write_bytes(
+            b'<?xml version="1.0" encoding="UTF-8"?>'
+            b'<frequencies validity="2026-01-15">'
+            b'<marker><name>FGA</name>'
+            b'<origin name="Entire Database" n="1000">'
+            b'<frequency allele="22">0.5</frequency>'
+            b'<frequency allele="23">0.5</frequency>'
+            b'</origin></marker></frequencies>'
+        )
+        update_strider_offline(str(xml_file), str(ft_dir))
+
+        mut_csv = tmp_path / 'custom_mut.csv'
+        mut_csv.write_text('Marker,Rate\nFGA,0.0028\n', encoding='utf-8')
+        update_mutation_rates_offline(str(mut_csv), str(mr_dir), name='Lab Mut')
+
+        mgr = FreqTableManagerDialog(
+            str(ft_dir), iface, mutationrates_dir=str(mr_dir))
+        assert mgr._tabs.count() == 2
+        assert len(mgr._tables) == 1
+        assert len(mgr._mut_tables) == 1
+        assert mgr._mut_tables[0].name == 'Lab Mut'

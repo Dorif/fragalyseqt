@@ -44,6 +44,18 @@ def _build_html(result: ComparisonResult) -> str:
     mode_label = 'Identity LR' if result.mode == 'identity' else 'Kinship Index'
     rel_line = (f'<br>Relationship: <b>{_html_escape(result.relationship)}</b>'
                 if result.relationship else '')
+    theta_txt = f'{result.theta:.4f}'
+    if result.theta_source:
+        theta_txt += f' ({_html_escape(result.theta_source)})'
+    theta_line = f' &nbsp;|&nbsp; &theta; (F<sub>ST</sub>): <b>{theta_txt}</b>'
+    mut_line = ''
+    if result.mode == 'kinship':
+        if result.mutations_enabled:
+            msrc = _html_escape(result.mutation_source or 'Enabled')
+            mut_line = (f'<br>Mutations: <b>{msrc}</b>'
+                        f' (discordant loci rescued: {result.n_mutated})')
+        else:
+            mut_line = '<br>Mutations: <b>Not accounted (&mu; = 0)</b>'
     log10_str = (f'{result.log10_stat:.2f}'
                  if math.isfinite(result.log10_stat) else '—')
 
@@ -114,8 +126,8 @@ def _build_html(result: ComparisonResult) -> str:
 <h1>FragalyseQt &mdash; Comparison Report</h1>
 <div class="meta">
   Date: {date.today().isoformat()} &nbsp;|&nbsp;
-  Frequency table: {_html_escape(result.freq_table)}
-  {rel_line}
+  Frequency table: {_html_escape(result.freq_table)}{theta_line}
+  {rel_line}{mut_line}
 </div>
 
 <h2>{mode_label}</h2>

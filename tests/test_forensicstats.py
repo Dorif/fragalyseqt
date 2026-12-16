@@ -231,3 +231,390 @@ def test_ki_k2_term_dominates_for_twins_over_full_sibs(book_table):
     half = locus_ki(book_table, *args, HALF_SIB)
     unrel = locus_ki(book_table, *args, UNRELATED)
     assert twins > sibs > half > unrel
+
+
+# ---------------------------------------------------------------------------
+# Mathematical mutation estimation (Ohta-Kimura SMM), mutation matrix,
+# mutation-aware kinship index, and Balding-Nichols theta estimation
+# ---------------------------------------------------------------------------
+
+def test_estimate_locus_mutation_spec_scales_with_diversity():
+    from fragalyseqt.forensicstats import estimate_locus_mutation_spec
+
+    low_div = FrequencyTable(
+        name='sim', panel='', population='sim',
+        markers={
+            'LOW': {'8': 0.55, '9': 0.30, '10': 0.15},
+            'HIGH': {str(k): 1.0 / 16.0 for k in range(10, 26)},
+        },
+    )
+    s_low = estimate_locus_mutation_spec(low_div, 'LOW')
+    s_high = estimate_locus_mutation_spec(low_div, 'HIGH')
+    assert 5e-5 <= s_low.rate < s_high.rate <= 0.015
+    assert s_low.male_rate > s_low.female_rate
+    assert s_high.male_rate > s_high.female_rate
+
+    # Missing marker returns sensible default; invalid Ne raises
+    s_miss = estimate_locus_mutation_spec(low_div, 'ABSENT')
+    assert 0.0001 <= s_miss.rate <= 0.01
+    with pytest.raises(ValueError):
+        estimate_locus_mutation_spec(low_div, 'LOW', ne=0)
+
+
+def test_resolve_locus_mutation_spec_table_vs_fallback(book_table):
+    from fragalyseqt.freqdb import load_bundled_mutation_rates
+    from fragalyseqt.forensicstats import resolve_locus_mutation_spec
+
+    mt = load_bundled_mutation_rates()
+    spec_tbl, tag_tbl = resolve_locus_mutation_spec(
+        book_table, 'FGA', mutation_table=mt, allow_math_fallback=True)
+    assert spec_tbl is not None and tag_tbl == 'table'
+
+    spec_est, tag_est = resolve_locus_mutation_spec(
+        book_table, 'FGA', mutation_table=None, allow_math_fallback=True)
+    assert spec_est is not None and tag_est == 'estimated'
+
+    spec_none, tag_none = resolve_locus_mutation_spec(
+        book_table, 'FGA', mutation_table=None, allow_math_fallback=False)
+    assert spec_none is None and tag_none == ''
+
+
+def test_build_mutation_matrix_stochastic_stationary_and_stepwise():
+    from fragalyseqt.freqdb import LocusMutationSpec
+    from fragalyseqt.forensicstats import build_mutation_matrix
+
+    freqs = {'10': 0.10, '11': 0.25, '12': 0.35, '13': 0.20, '14': 0.10}
+    spec = LocusMutationSpec(rate=0.002, range=0.1, rate2=1e-5)
+    m = build_mutation_matrix(freqs, spec)
+
+    # Row-stochastic
+    for a, row in m.items():
+        assert abs(sum(row.values()) - 1.0) < 1e-12
+        for p in row.values():
+            assert p >= 0.0
+
+    # Exact detailed balance: p_a * M[a][b] == p_b * M[b][a]
+    for a in freqs:
+        for b in freqs:
+            assert abs(freqs[a] * m[a][b] - freqs[b] * m[b][a]) < 1e-12
+
+    # Stepwise decay from allele 10: 1-step (11) > 2-step (12) > 3-step (13)
+    assert m['10']['11'] > m['10']['12'] > m['10']['13'] > 0.0
+
+
+def test_locus_ki_with_mutation_limit_zero_and_symmetry():
+    from fragalyseqt.freqdb import LocusMutationSpec
+    from fragalyseqt.forensicstats import locus_ki_with_mutation
+
+    tbl = FrequencyTable(
+        name='m', panel='', population='m',
+        markers={'M1': {
+            '10': 0.25, '11': 0.30, '12': 0.20, '13': 0.15, '14': 0.10,
+        }},
+    )
+    zero_spec = LocusMutationSpec(rate=0.0, range=0.1, rate2=0.0)
+    mut_spec = LocusMutationSpec(rate=0.002, range=0.1, rate2=1e-5)
+    pairs = [
+        (('10', '10'), ('10', '10')),
+        (('10', '10'), ('10', '11')),
+        (('10', '10'), ('11', '11')),
+        (('10', '10'), ('11', '12')),
+        (('10', '11'), ('10', '11')),
+        (('10', '11'), ('10', '12')),
+        (('10', '11'), ('12', '13')),
+    ]
+    for theta in (0.0, 0.03, 0.25):
+        for rel in RELATIONSHIPS.values():
+            for g1, g2 in pairs:
+                exact = locus_ki(tbl, 'M1', g1, g2, rel, theta)
+                lim0 = locus_ki_with_mutation(
+                    tbl, 'M1', g1, g2, rel, theta, mutation_spec=zero_spec)
+                assert abs(exact - lim0) < 1e-9
+
+                fwd = locus_ki_with_mutation(
+                    tbl, 'M1', g1, g2, rel, theta, mutation_spec=mut_spec)
+                rev = locus_ki_with_mutation(
+                    tbl, 'M1', g2, g1, rel, theta, mutation_spec=mut_spec)
+                assert abs(fwd - rev) < 1e-9
+
+
+def test_locus_ki_with_mutation_rescues_discordant_parent_child():
+    from fragalyseqt.freqdb import LocusMutationSpec
+    from fragalyseqt.forensicstats import locus_ki_with_mutation
+
+    tbl = FrequencyTable(
+        name='m', panel='', population='m',
+        markers={'FGA': {
+            '20': 0.15, '21': 0.25, '22': 0.25, '23': 0.20, '24': 0.15,
+        }},
+    )
+    spec = LocusMutationSpec(rate=0.0028, range=0.1, rate2=1e-5)
+    assert locus_ki(tbl, 'FGA', ('20', '21'), ('22', '23'), PARENT_CHILD) == 0.0
+
+    # 1-step mutation (21 -> 22) yields positive KI > 2-step mutation (21 -> 23)
+    ki_1step = locus_ki_with_mutation(
+        tbl, 'FGA', ('20', '21'), ('22', '24'), PARENT_CHILD, 0.01,
+        mutation_spec=spec)
+    ki_2step = locus_ki_with_mutation(
+        tbl, 'FGA', ('20', '20'), ('22', '24'), PARENT_CHILD, 0.01,
+        mutation_spec=spec)
+    assert ki_1step > ki_2step > 0.0
+
+
+def test_estimate_theta_wc_and_small_population():
+    from fragalyseqt.forensicstats import (
+        THETA_SPINBOX_MAX,
+        estimate_theta_wc,
+        estimate_theta_small_population,
+    )
+
+    t1 = FrequencyTable(
+        name='Pop A', panel='', population='Pop A',
+        markers={'M1': {'10': 0.5, '11': 0.5}},
+        sample_sizes={'M1': 500},
+    )
+    t2_same = FrequencyTable(
+        name='Pop B', panel='', population='Pop B',
+        markers={'M1': {'10': 0.5, '11': 0.5}},
+        sample_sizes={'M1': 500},
+    )
+    t2_diff = FrequencyTable(
+        name='Pop C', panel='', population='Pop C',
+        markers={'M1': {'10': 0.85, '11': 0.15}},
+        sample_sizes={'M1': 500},
+    )
+    est_zero = estimate_theta_wc([t1, t2_same])
+    assert est_zero.theta == pytest.approx(0.0, abs=1e-6)
+
+    est_div = estimate_theta_wc([t1, t2_diff])
+    assert 0.15 < est_div.theta <= THETA_SPINBOX_MAX
+    assert est_div.n_populations == 2 and est_div.n_loci == 1
+
+    # Pooled table is ignored when 2+ subpopulations are present
+    pooled = FrequencyTable(
+        name='STRidER 2025 — Entire Database', panel='',
+        population='Entire Database',
+        markers={'M1': {'10': 0.675, '11': 0.325}},
+        sample_sizes={'M1': 1000},
+    )
+    est_with_pool = estimate_theta_wc([pooled, t1, t2_diff])
+    assert est_with_pool.n_populations == 2
+    assert est_with_pool.theta == pytest.approx(est_div.theta, abs=1e-9)
+
+    with pytest.raises(ValueError):
+        estimate_theta_wc([t1])
+
+    # Small / isolated population formulas
+    th_island = estimate_theta_small_population(100, migration_rate=0.01)
+    assert th_island == pytest.approx(1.0 / (1.0 + 4.0 * 100 * 0.01))
+
+    th_drift = estimate_theta_small_population(50, generations_isolated=20)
+    assert th_drift == pytest.approx(1.0 - (1.0 - 1.0 / 100.0) ** 20)
+
+    # Extreme bottleneck clamps cleanly at THETA_SPINBOX_MAX
+    th_cap = estimate_theta_small_population(5, generations_isolated=500)
+    assert th_cap == pytest.approx(THETA_SPINBOX_MAX)
+
+    with pytest.raises(ValueError):
+        estimate_theta_small_population(0)
+
+
+def test_compare_kinship_csv_and_pdf_report_metadata():
+    from fragalyseqt.freqdb import load_bundled_mutation_rates
+    from fragalyseqt.comparison import compare_kinship, export_comparison_csv
+    from fragalyseqt.pdfreport import _build_html
+
+    tbl = FrequencyTable(
+        name='ref', panel='', population='ref',
+        markers={
+            'D3S1358': {'15': 0.3, '16': 0.3, '17': 0.4},
+            'FGA': {'21': 0.25, '22': 0.25, '23': 0.25, '24': 0.25},
+        },
+    )
+    c1 = [AlleleCall('D3S1358', '15', '17'), AlleleCall('FGA', '21', '22')]
+    c2 = [AlleleCall('D3S1358', '15', '16'), AlleleCall('FGA', '23', '24')]
+    res = compare_kinship(
+        c1, c2, tbl, PARENT_CHILD, theta=0.12,
+        account_mutations=True,
+        mutation_table=load_bundled_mutation_rates(),
+        theta_source='island model Ne=50',
+    )
+    assert res.combined_stat > 0.0
+    assert res.n_mutated == 1
+    csv_out = export_comparison_csv(res)
+    assert '0.120000' in csv_out
+    assert 'island model Ne=50' in csv_out
+    assert 'mutations_enabled,yes' in csv_out
+
+    html_out = _build_html(res)
+    assert '0.1200' in html_out
+    assert 'island model Ne=50' in html_out
+    assert 'discordant loci rescued: 1' in html_out
+
+
+def test_compare_defaults_to_table_theta():
+    from fragalyseqt.comparison import compare_identity, compare_kinship
+
+    tbl = FrequencyTable(
+        name='custom', panel='', population='custom',
+        markers={
+            'D3S1358': {'15': 0.25, '17': 0.25, '16': 0.5},
+            'FGA': {'21': 0.2, '22': 0.3, '23': 0.5},
+        },
+        theta=0.07,
+    )
+    calls = [AlleleCall('D3S1358', '15', '17'), AlleleCall('FGA', '21', '22')]
+
+    res_id = compare_identity(calls, calls, tbl)
+    assert res_id.theta == pytest.approx(0.07)
+    res_id_explicit = compare_identity(calls, calls, tbl, theta=0.0)
+    assert res_id_explicit.theta == pytest.approx(0.0)
+    assert res_id.combined_stat != pytest.approx(res_id_explicit.combined_stat)
+
+    res_ki = compare_kinship(calls, calls, tbl, PARENT_CHILD)
+    assert res_ki.theta == pytest.approx(0.07)
+    res_ki_explicit = compare_kinship(calls, calls, tbl, PARENT_CHILD, theta=0.0)
+    assert res_ki_explicit.theta == pytest.approx(0.0)
+    assert res_ki.combined_stat != pytest.approx(res_ki_explicit.combined_stat)
+
+
+def test_strider_pooled_alleles_in_identity_comparison():
+    from fragalyseqt.comparison import compare_identity
+
+    tbl = FrequencyTable(
+        name='STRidER Pooled',
+        panel='',
+        population='Entire Database',
+        markers={
+            'D3S1358': {'15': 0.35, '16': 0.35, '17': 0.30},
+            'Penta E': {
+                '1': 0.004,
+                '5': 0.10,
+                '12': 0.50,
+                '26': 0.3958,
+                '99': 0.0002,
+            },
+        },
+        sample_sizes={'D3S1358': 1000, 'Penta E': 1000},
+    )
+    floor_f = 5.0 / 2000.0  # 0.0025
+
+    # Matching concrete short tail allele ('4' < min '5') uses pooled '1' freq (0.004)
+    q = [AlleleCall('D3S1358', '15', '17'), AlleleCall('Penta E', '4', '12')]
+    r = [AlleleCall('D3S1358', '15', '17'), AlleleCall('Penta E', '4', '12')]
+    res = compare_identity(q, r, tbl, theta=0.0)
+    assert res.n_loci == 2 and res.n_excluded == 0
+    pe = next(l for l in res.loci if l.marker == 'Penta E')
+    assert pe.included is True
+    assert pe.freq_a1 == pytest.approx(0.004)
+    assert 'pooled <min bin (1)' in pe.note
+
+    # Matching concrete long tail allele ('28' > max '26') uses pooled '99' floored by 5/(2N)
+    q_long = [AlleleCall('D3S1358', '15', '17'), AlleleCall('Penta E', '12', '28')]
+    res_long = compare_identity(q_long, q_long, tbl, theta=0.0)
+    pe_long = next(l for l in res_long.loci if l.marker == 'Penta E')
+    assert pe_long.included is True
+    assert pe_long.freq_a2 == pytest.approx(floor_f)
+    assert 'pooled >max bin (99)' in pe_long.note
+
+    # Pooled code '1' vs '<5' matches; pooled '1' vs concrete '4' is unresolved (NOT exclusion)
+    q_code = [AlleleCall('D3S1358', '15', '17'), AlleleCall('Penta E', '1', '12')]
+    r_lt = [AlleleCall('D3S1358', '15', '17'), AlleleCall('Penta E', '<5', '12')]
+    res_eq = compare_identity(q_code, r_lt, tbl, theta=0.0)
+    assert res_eq.n_loci == 2 and res_eq.verbal_scale != 'Supports exclusion'
+
+    res_unres = compare_identity(q_code, r, tbl, theta=0.0)
+    pe_u = next(l for l in res_unres.loci if l.marker == 'Penta E')
+    assert pe_u.included is False
+    assert 'unresolved' in pe_u.note
+    assert 'profile mismatch' not in pe_u.note
+    assert res_unres.verbal_scale != 'Supports exclusion'
+    assert res_unres.n_loci == 1
+
+    # Pooled code '1' vs incompatible interior allele '5' IS a genuine exclusion
+    r_bad = [AlleleCall('D3S1358', '15', '17'), AlleleCall('Penta E', '5', '12')]
+    res_excl = compare_identity(q_code, r_bad, tbl, theta=0.0)
+    pe_x = next(l for l in res_excl.loci if l.marker == 'Penta E')
+    assert pe_x.included is False
+    assert 'profile mismatch' in pe_x.note
+    assert res_excl.verbal_scale == 'Supports exclusion'
+
+
+def test_strider_pooled_alleles_in_kinship_mutations_and_fst():
+    from fragalyseqt.comparison import compare_kinship
+    from fragalyseqt.freqdb import LocusMutationSpec
+    from fragalyseqt.forensicstats import (
+        estimate_locus_mutation_spec,
+        estimate_theta_wc,
+        locus_ki_with_mutation,
+    )
+
+    tbl_with_pooled = FrequencyTable(
+        name='Pop A',
+        panel='',
+        population='Pop A',
+        markers={
+            'D3S1358': {'15': 0.35, '16': 0.35, '17': 0.30},
+            'Penta E': {
+                '1': 0.004,
+                '5': 0.20,
+                '12': 0.45,
+                '26': 0.345,
+                '99': 0.001,
+            },
+        },
+        sample_sizes={'D3S1358': 1000, 'Penta E': 1000},
+    )
+    tbl_named_only = FrequencyTable(
+        name='Pop A clean',
+        panel='',
+        population='Pop A',
+        markers={
+            'D3S1358': {'15': 0.35, '16': 0.35, '17': 0.30},
+            'Penta E': {'5': 0.20, '12': 0.45, '26': 0.345},
+        },
+        sample_sizes={'D3S1358': 1000, 'Penta E': 1000},
+    )
+
+    # Kinship: pooled '1' vs concrete compatible tail allele '4' is unresolved (not KI=0)
+    parent = [AlleleCall('D3S1358', '15', '17'), AlleleCall('Penta E', '1', '26')]
+    child = [AlleleCall('D3S1358', '15', '16'), AlleleCall('Penta E', '4', '12')]
+    res_ki = compare_kinship(parent, child, tbl_with_pooled, PARENT_CHILD, theta=0.0)
+    pe_ki = next(l for l in res_ki.loci if l.marker == 'Penta E')
+    assert pe_ki.included is False
+    assert 'unresolved' in pe_ki.note
+    assert res_ki.combined_stat > 0.0
+
+    # Kinship: concrete shared tail allele ('4') uses pooled '1' frequency and annotates bin
+    parent_c = [AlleleCall('D3S1358', '15', '17'), AlleleCall('Penta E', '4', '26')]
+    res_shared = compare_kinship(parent_c, child, tbl_with_pooled, PARENT_CHILD, theta=0.0)
+    pe_sh = next(l for l in res_shared.loci if l.marker == 'Penta E')
+    assert pe_sh.included is True
+    assert pe_sh.freq_a1 == pytest.approx(0.004)
+    assert 'pooled <min bin (1)' in pe_sh.note
+
+    # Mutation rate SMM estimate ignores pooled '1'/'99' bins
+    spec_with = estimate_locus_mutation_spec(tbl_with_pooled, 'Penta E')
+    spec_clean = estimate_locus_mutation_spec(tbl_named_only, 'Penta E')
+    assert spec_with.rate == pytest.approx(spec_clean.rate)
+
+    # Mutation-aware KI excludes unobserved pooled bins from transition universe
+    mspec = LocusMutationSpec(rate=0.0016, range=0.1, rate2=1e-5)
+    ki_with = locus_ki_with_mutation(
+        tbl_with_pooled, 'Penta E', ('5', '12'), ('12', '26'), PARENT_CHILD, 0.01,
+        mutation_spec=mspec)
+    ki_clean = locus_ki_with_mutation(
+        tbl_named_only, 'Penta E', ('5', '12'), ('12', '26'), PARENT_CHILD, 0.01,
+        mutation_spec=mspec)
+    assert ki_with == pytest.approx(ki_clean, rel=1e-9)
+
+    # Empirical Weir-Cockerham F_ST excludes pooled '1'/'99' bins
+    pop_b_with = FrequencyTable(
+        name='Pop B',
+        panel='',
+        population='Pop B',
+        markers={'Penta E': {'1': 0.05, '5': 0.20, '12': 0.45, '26': 0.345, '99': 0.05}},
+        sample_sizes={'Penta E': 1000},
+    )
+    est = estimate_theta_wc([tbl_with_pooled, pop_b_with], markers=['Penta E'])
+    assert est.theta == pytest.approx(0.0, abs=1e-9)
