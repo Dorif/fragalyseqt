@@ -95,7 +95,10 @@ class _LiveSOAP:
         port = self._http.server_address[1]
         self.url = f'http://127.0.0.1:{port}/FragalyseQtService'
         self._thread = threading.Thread(
-            target=self._http.serve_forever, daemon=True)
+            target=self._http.serve_forever,
+            kwargs={'poll_interval': 0.01},
+            daemon=True,
+        )
         self._thread.start()
 
     def call(self, body_xml: str):

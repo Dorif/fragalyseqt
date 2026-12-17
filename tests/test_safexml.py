@@ -53,23 +53,26 @@ GOOD = b'<?xml version="1.0"?><KitData><Kit><Name>GlobalFiler</Name></Kit>' \
 
 
 @pytest.mark.parametrize("payload,label", [
-    (BOMB, "internal entity bomb"),
-    (XXE, "external entity reference"),
-    (b"<!doctype r><r/>", "lowercase doctype"),
-    (b"<!-- comment --><!DOCTYPE r><r/>", "doctype behind a comment"),
-    (b'<?xml version="1.0"?>\n\n  <!DOCTYPE r>\n<r/>', "doctype after blanks"),
-    ('<?xml version="1.0"?><!DOCTYPE r><r/>'.encode('utf-16-le'),
-     "utf-16-le without BOM"),
-    ('<?xml version="1.0"?><!DOCTYPE r><r/>'.encode('utf-16-be'),
-     "utf-16-be without BOM"),
-    ('<?xml version="1.0"?><!DOCTYPE r><r/>'.encode('utf-16'),
-     "utf-16 with BOM"),
-    ('<?xml version="1.0"?><!DOCTYPE r><r/>'.encode('utf-32-le'),
-     "utf-32-le without BOM"),
-    ('<?xml version="1.0"?><!DOCTYPE r><r/>'.encode('utf-32-be'),
-     "utf-32-be without BOM"),
-    (b'<!--' + b'A' * (1100 * 1024) + b'--><!DOCTYPE r><r/>',
-     "doctype hidden behind >1 MiB comment"),
+    pytest.param(BOMB, "internal entity bomb", id="internal-entity-bomb"),
+    pytest.param(XXE, "external entity reference", id="external-entity-ref"),
+    pytest.param(b"<!doctype r><r/>", "lowercase doctype", id="lowercase-doctype"),
+    pytest.param(b"<!-- comment --><!DOCTYPE r><r/>", "doctype behind a comment",
+                 id="doctype-behind-comment"),
+    pytest.param(b'<?xml version="1.0"?>\n\n  <!DOCTYPE r>\n<r/>',
+                 "doctype after blanks", id="doctype-after-blanks"),
+    pytest.param('<?xml version="1.0"?><!DOCTYPE r><r/>'.encode('utf-16-le'),
+                 "utf-16-le without BOM", id="utf-16-le-no-bom"),
+    pytest.param('<?xml version="1.0"?><!DOCTYPE r><r/>'.encode('utf-16-be'),
+                 "utf-16-be without BOM", id="utf-16-be-no-bom"),
+    pytest.param('<?xml version="1.0"?><!DOCTYPE r><r/>'.encode('utf-16'),
+                 "utf-16 with BOM", id="utf-16-bom"),
+    pytest.param('<?xml version="1.0"?><!DOCTYPE r><r/>'.encode('utf-32-le'),
+                 "utf-32-le without BOM", id="utf-32-le-no-bom"),
+    pytest.param('<?xml version="1.0"?><!DOCTYPE r><r/>'.encode('utf-32-be'),
+                 "utf-32-be without BOM", id="utf-32-be-no-bom"),
+    pytest.param(b'<!--' + b'A' * (1100 * 1024) + b'--><!DOCTYPE r><r/>',
+                 "doctype hidden behind >1 MiB comment",
+                 id="doctype-behind-1mb-comment"),
 ])
 def test_hostile_documents_are_refused(payload, label):
     with pytest.raises(XMLSecurityError):
@@ -85,12 +88,14 @@ def test_refusal_is_a_valueerror():
 
 
 @pytest.mark.parametrize("payload,label", [
-    (GOOD, "plain document"),
-    (b'<?xml version="1.0"?><!-- legal comment --><Kit><N>x</N></Kit>',
-     "leading comment"),
-    (b'<Kit><N>x</N></Kit>', "no prolog at all"),
-    (b'\xef\xbb\xbf<?xml version="1.0"?><Kit><N>x</N></Kit>', "utf-8 BOM"),
-    ('<?xml version="1.0"?><Kit><N>x</N></Kit>'.encode('utf-16'), "utf-16 BOM"),
+    pytest.param(GOOD, "plain document", id="plain-document"),
+    pytest.param(b'<?xml version="1.0"?><!-- legal comment --><Kit><N>x</N></Kit>',
+                 "leading comment", id="leading-comment"),
+    pytest.param(b'<Kit><N>x</N></Kit>', "no prolog at all", id="no-prolog"),
+    pytest.param(b'\xef\xbb\xbf<?xml version="1.0"?><Kit><N>x</N></Kit>',
+                 "utf-8 BOM", id="utf-8-bom"),
+    pytest.param('<?xml version="1.0"?><Kit><N>x</N></Kit>'.encode('utf-16'),
+                 "utf-16 BOM", id="utf-16-bom"),
 ])
 def test_legitimate_documents_still_parse(payload, label):
     assert safexml.fromstring(payload) is not None

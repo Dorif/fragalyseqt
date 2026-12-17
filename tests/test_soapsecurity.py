@@ -77,8 +77,11 @@ class _Server:
         ss._SOAPHandler.wsdl = b'<wsdl/>'
         self._http = HTTPServer(('127.0.0.1', 0), ss._SOAPHandler)
         self.url = f'http://127.0.0.1:{self._http.server_address[1]}/svc'
-        self._thread = threading.Thread(target=self._http.serve_forever,
-                                        daemon=True)
+        self._thread = threading.Thread(
+            target=self._http.serve_forever,
+            kwargs={'poll_interval': 0.01},
+            daemon=True,
+        )
         self._thread.start()
 
     def post(self, body, headers=None, content_length=None):
@@ -117,11 +120,11 @@ def open_endpoint():
 
 
 @pytest.mark.parametrize("body,label", [
-    (BOMB, "entity bomb"),
-    (envelope(), "well-formed, no token"),
-    (envelope('WRONG'), "wrong token"),
-    (envelope('pässwörd'), "non-ascii token"),
-    (b'not xml at all', "not xml"),
+    pytest.param(BOMB, "entity bomb", id="entity-bomb"),
+    pytest.param(envelope(), "well-formed, no token", id="well-formed-no-token"),
+    pytest.param(envelope('WRONG'), "wrong token", id="wrong-token"),
+    pytest.param(envelope('pässwörd'), "non-ascii token", id="non-ascii-token"),
+    pytest.param(b'not xml at all', "not xml", id="not-xml"),
 ])
 def test_unauthenticated_requests_never_reach_the_parser(guarded, body, label):
     # The heart of the fix.  Whatever an anonymous caller sends -- a bomb, a
@@ -131,9 +134,11 @@ def test_unauthenticated_requests_never_reach_the_parser(guarded, body, label):
 
 
 @pytest.mark.parametrize("headers,label", [
-    ({}, "token inside the SOAP header"),
-    ({'X-Auth-Token': TOKEN}, "token in X-Auth-Token"),
-    ({'Authorization': f'Bearer {TOKEN}'}, "token in Authorization"),
+    pytest.param({}, "token inside the SOAP header", id="soap-header-token"),
+    pytest.param({'X-Auth-Token': TOKEN}, "token in X-Auth-Token",
+                 id="x-auth-token-header"),
+    pytest.param({'Authorization': f'Bearer {TOKEN}'},
+                 "token in Authorization", id="authorization-bearer"),
 ])
 def test_authenticated_requests_are_served(guarded, headers, label):
     body = envelope(TOKEN) if not headers else envelope()
