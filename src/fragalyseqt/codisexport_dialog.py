@@ -200,7 +200,7 @@ class CODISExportDialog(QDialog):
         dt_default = self._dt.text()
         self._cat_combos = []
         self._source_id_combos = []
-        for i, (state, name) in enumerate(zip(self._states, self._tab_names)):
+        for i, (_state, name) in enumerate(zip(self._states, self._tab_names)):
             chk_item = QTableWidgetItem()
             chk_item.setCheckState(_checked)
             chk_item.setFlags(_checkable)

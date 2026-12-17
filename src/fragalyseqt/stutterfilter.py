@@ -94,7 +94,7 @@ def apply_stutter_filter(peaksizes, peakheights, peakchannels, peakalleles,
         New allele label list; input is not mutated.
     """
     result = list(peakalleles)
-    for marker, info in panel.items():
+    for _marker, info in panel.items():
         stutter = info.get("stutter") or {}
         m_thr = stutter.get("minus")
         p_thr = stutter.get("plus")

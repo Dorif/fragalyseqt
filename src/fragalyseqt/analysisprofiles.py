@@ -78,8 +78,8 @@ def normalize_analysis_params(params, defaults=None):
             raise ValueError('%s must be an integer' % key)
         try:
             value = int(value)
-        except (TypeError, ValueError):
-            raise ValueError('%s must be an integer' % key)
+        except (TypeError, ValueError) as exc:
+            raise ValueError('%s must be an integer' % key) from exc
         if value < low or value > high:
             raise ValueError('%s must be between %s and %s'
                              % (key, low, high))

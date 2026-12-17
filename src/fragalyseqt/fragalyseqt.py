@@ -676,7 +676,6 @@ class Ui_MainWindow(AnalysisMixin, PlotMixin, SessionMixin,
     def _parse_panel_files(self):
         # Open file dialog(s) and parse a panel file. Returns the parsed panel
         # dict, or None if the user cancelled or an error occurred.
-        global homedir
         path, _ = FileDialog.getOpenFileName(
             self, ifacemsg['loadpaneldlg'], homedir,
             "Panel files (*.txt *.xml)")
@@ -753,11 +752,11 @@ class Ui_MainWindow(AnalysisMixin, PlotMixin, SessionMixin,
                     s.panel_combo.setValue(current)
         except Exception as exc:
             msgbox("", str(exc), 2)
+            return
         msgbox("", ifacemsg.get('panelimported'), 0)
 
     def add_size_standard(self):
         # Add a new size standard to the library.
-        global size_standards
         dlg = SizeStandardEditor(
             self, ifacemsg, existing_names=size_standards.keys()
         )

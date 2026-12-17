@@ -26,9 +26,9 @@
 from __future__ import annotations
 from csv import DictReader, Sniffer
 from dataclasses import dataclass, asdict
-from json import load as json_load, dump as json_dump
+from json import load as json_load
 from os import makedirs, listdir
-from os.path import isdir, join, dirname
+from os.path import isdir, join
 
 from .mutationdb import (  # noqa: F401
     LocusMutationSpec,

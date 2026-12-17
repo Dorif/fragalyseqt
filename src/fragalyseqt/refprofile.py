@@ -21,7 +21,7 @@
 # view hides superseded and deleted rows.
 
 from __future__ import annotations
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from .forensicstats import AlleleCall
 
 

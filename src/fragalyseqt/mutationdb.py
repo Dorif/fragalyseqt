@@ -255,8 +255,6 @@ def parse_mutation_rates_csv_text(
     first = lines[0]
     if '\t' in first:
         delim = '\t'
-    elif ';' in first and ',' in first:
-        delim = ';'
     elif ';' in first:
         delim = ';'
     else:

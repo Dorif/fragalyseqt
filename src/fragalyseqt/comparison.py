@@ -30,9 +30,8 @@ from __future__ import annotations
 from csv import writer
 from io import StringIO
 from math import isfinite, isinf, isnan, log10
-from .forensicstats import (AlleleCall, Relationship, RELATIONSHIPS, locus_ki,
-                            locus_ki_with_mutation, locus_kinship_lr,
-                            resolve_locus_mutation_spec,
+from .forensicstats import (AlleleCall, Relationship, RELATIONSHIPS,
+                            locus_kinship_lr, resolve_locus_mutation_spec,
                             locus_rmp, verbal_conclusion, ComparisonResult,
                             LocusResult, DEFAULT_EFFECTIVE_POP_SIZE,)
 from .freqdb import (FrequencyTable, MutationRateTable,

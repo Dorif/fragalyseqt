@@ -342,10 +342,10 @@ def parse_genemarker(xml_path):
         lf = locus.find('LocusFilter')
         if lf is not None:
 
-            def _stutter_ratio(per_attr, dec_attr):
+            def _stutter_ratio(per_attr, dec_attr, _lf=lf):
                 try:
-                    per = float(lf.get(per_attr))
-                    dec = float(lf.get(dec_attr))
+                    per = float(_lf.get(per_attr))
+                    dec = float(_lf.get(dec_attr))
                     ratio = (per + dec / 10.0) / 100.0
                     return ratio
                 except (ValueError, TypeError):
