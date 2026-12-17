@@ -29,9 +29,10 @@
 from __future__ import annotations
 from csv import writer
 from io import StringIO
-from math import log10
-from .forensicstats import (AlleleCall, Relationship, locus_ki,
-                            locus_ki_with_mutation, resolve_locus_mutation_spec,
+from math import isfinite, isinf, isnan, log10
+from .forensicstats import (AlleleCall, Relationship, RELATIONSHIPS, locus_ki,
+                            locus_ki_with_mutation, locus_kinship_lr,
+                            resolve_locus_mutation_spec,
                             locus_rmp, verbal_conclusion, ComparisonResult,
                             LocusResult, DEFAULT_EFFECTIVE_POP_SIZE,)
 from .freqdb import (FrequencyTable, MutationRateTable,
@@ -291,6 +292,7 @@ def compare_kinship(
         rel: Relationship,
         theta: float | None = None,
         *,
+        alt_rel: Relationship | None = None,
         account_mutations: bool = False,
         mutation_table: MutationRateTable | None = None,
         allow_math_fallback: bool = True,
@@ -299,6 +301,7 @@ def compare_kinship(
 ) -> ComparisonResult:
     if theta is None:
         theta = float(table.theta)
+    effective_alt = alt_rel if alt_rel is not None else RELATIONSHIPS['Unrelated']
     map1 = {c.marker: c for c in calls1}
     map2 = {c.marker: c for c in calls2}
     n_only_q = len(set(map1) - set(map2))
@@ -358,20 +361,36 @@ def compare_kinship(
             )
             if spec is not None:
                 used_sources.add(src_tag)
-                ki = locus_ki_with_mutation(
-                    table, tkey, ca1, ca2, rel, theta, mutation_spec=spec)
+                ki = locus_kinship_lr(
+                    table, tkey, ca1, ca2, rel,
+                    alt_rel=effective_alt, theta=theta, mutation_spec=spec)
                 n_shared = len(set(ca1) & set(ca2))
                 src_lbl = 'math SMM' if src_tag == 'estimated' else 'table'
-                if n_shared == 0 and rel.k1 + rel.k2 > 0:
+                needs_mut = (
+                    (rel.k1 + rel.k2 > 0)
+                    or (effective_alt.k1 + effective_alt.k2 > 0)
+                )
+                if n_shared == 0 and needs_mut:
                     n_mutated += 1
                     note = f'mutation (μ={spec.rate:.4g}, {src_lbl})'
                 elif src_tag == 'estimated':
                     note = f'μ≈{spec.rate:.4g} (math SMM)'
             else:
-                ki = locus_ki(table, tkey, ca1, ca2, rel, theta)
+                ki = locus_kinship_lr(
+                    table, tkey, ca1, ca2, rel,
+                    alt_rel=effective_alt, theta=theta)
                 note = 'no mutation rate'
         else:
-            ki = locus_ki(table, tkey, ca1, ca2, rel, theta)
+            ki = locus_kinship_lr(
+                table, tkey, ca1, ca2, rel,
+                alt_rel=effective_alt, theta=theta)
+
+        if isnan(ki):
+            note = _append_note(note, 'excludes both H1 and H2')
+        elif isinf(ki):
+            note = _append_note(note, f'excludes H2 ({effective_alt.name})')
+        elif ki == 0.0:
+            note = _append_note(note, f'excludes H1 ({rel.name})')
 
         loci.append(LocusResult(marker, a1, a2, p1, p2, ki, True,
                                 _append_note(note, pooled_note)))
@@ -395,6 +414,7 @@ def compare_kinship(
         mutations_enabled=account_mutations,
         mutation_source=mut_source,
         n_mutated=n_mutated,
+        alt_relationship=effective_alt.name,
     )
 
 
@@ -406,7 +426,8 @@ def _build_result(mode: str, relationship: str | None, table: FrequencyTable,
                   theta_source: str = '',
                   mutations_enabled: bool = False,
                   mutation_source: str = '',
-                  n_mutated: int = 0) -> ComparisonResult:
+                  n_mutated: int = 0,
+                  alt_relationship: str | None = None) -> ComparisonResult:
     included = [locus for locus in loci if locus.included]
     n_excl = len(loci) - len(included)
 
@@ -427,21 +448,40 @@ def _build_result(mode: str, relationship: str | None, table: FrequencyTable,
         combined = 0.0
         lg = float('-inf')
     else:
-        combined = 1.0
-        for locus in included:
-            combined *= locus.locus_stat
-        lg = log10(combined) if combined > 0 else float('-inf')
+        has_nan = any(isnan(locus.locus_stat) for locus in included)
+        has_zero = any(locus.locus_stat == 0.0 for locus in included)
+        has_inf = any(isinf(locus.locus_stat) for locus in included)
+        if has_nan or (has_zero and has_inf):
+            combined = float('nan')
+            lg = float('nan')
+        elif has_zero:
+            combined = 0.0
+            lg = float('-inf')
+        elif has_inf:
+            combined = float('inf')
+            lg = float('inf')
+        else:
+            combined = 1.0
+            for locus in included:
+                combined *= locus.locus_stat
+            if isfinite(combined) and combined > 0.0:
+                lg = log10(combined)
+            else:
+                lg = sum(log10(locus.locus_stat) for locus in included)
 
     return ComparisonResult(mode=mode, relationship=relationship,
                             freq_table=table.name, combined_stat=combined,
                             log10_stat=lg, n_loci=len(included),
                             n_excluded=n_excl,
-                            verbal_scale=verbal_conclusion(lg), loci=loci,
+                            verbal_scale=verbal_conclusion(
+                                lg, h1=relationship, h2=alt_relationship),
+                            loci=loci,
                             n_only_q=n_only_q, n_only_r=n_only_r,
                             theta=theta, theta_source=theta_source,
                             mutations_enabled=mutations_enabled,
                             mutation_source=mutation_source,
-                            n_mutated=n_mutated)
+                            n_mutated=n_mutated,
+                            alt_relationship=alt_relationship)
 
 
 def search_profiles(db, calls: list[AlleleCall]) -> list[dict]:
@@ -506,6 +546,8 @@ def export_comparison_csv(result: ComparisonResult) -> str:
     w.writerow(['mode', result.mode])
     if result.relationship:
         w.writerow(['relationship', result.relationship])
+    if result.alt_relationship:
+        w.writerow(['alt_relationship', result.alt_relationship])
     w.writerow(['freq_table', result.freq_table])
     w.writerow(['theta', f'{result.theta:.6f}'])
     if result.theta_source:

@@ -26,6 +26,8 @@ from pyqtgraph.Qt.QtGui import QPdfWriter, QTextDocument
 
 
 def _fmt_lr(val: float) -> str:
+    if math.isnan(val):
+        return 'N/A'
     if not math.isfinite(val):
         return '∞' if val > 0 else '−∞'
     if val == 0:
@@ -43,8 +45,15 @@ def _html_escape(s: str) -> str:
 
 def _build_html(result: ComparisonResult) -> str:
     mode_label = 'Identity LR' if result.mode == 'identity' else 'Kinship Index'
-    rel_line = (f'<br>Relationship: <b>{_html_escape(result.relationship)}</b>'
-                if result.relationship else '')
+    if result.relationship and result.alt_relationship:
+        rel_line = (
+            f'<br>Hypotheses: <b>H1: {_html_escape(result.relationship)}</b>'
+            f' vs <b>H2: {_html_escape(result.alt_relationship)}</b>'
+        )
+    elif result.relationship:
+        rel_line = f'<br>Relationship: <b>{_html_escape(result.relationship)}</b>'
+    else:
+        rel_line = ''
     theta_txt = f'{result.theta:.4f}'
     if result.theta_source:
         theta_txt += f' ({_html_escape(result.theta_source)})'
@@ -70,7 +79,14 @@ def _build_html(result: ComparisonResult) -> str:
         q = '/'.join(str(a) for a in l.alleles_q if a is not None)
         r = '/'.join(str(a) for a in l.alleles_r if a is not None)
         p2 = f'{l.freq_a2:.4f}' if l.freq_a2 is not None else '—'
-        stat = f'{l.locus_stat:.4f}' if l.included else 'excl.'
+        if not l.included:
+            stat = 'excl.'
+        elif math.isnan(l.locus_stat):
+            stat = 'both excl.'
+        elif math.isinf(l.locus_stat):
+            stat = '&infin;'
+        else:
+            stat = f'{l.locus_stat:.4f}'
         style = ' style="color:#aaaaaa;"' if not l.included else ''
         rows_html += (
             f'<tr{style}>'

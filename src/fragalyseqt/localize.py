@@ -295,6 +295,10 @@ def localizefq(iface):
         iface['cmp_mut_none_math'] = "None (mathematical SMM estimate only)"
         iface['cmp_mut_math_fallback'] = (
             "Estimate missing locus rates mathematically (SMM)")
+        iface['cmp_h1'] = "Hypothesis H1:"
+        iface['cmp_h2'] = "Alternative H2:"
+        iface['cmp_same_hyp_warn'] = (
+            "H1 and H2 are identical — LR is always 1 (Inconclusive).")
     elif "ru" in lang:
         iface['ch_inact_msg'] = "Неактивный канал"
         iface['aboutbtn'] = "О программе"
@@ -551,6 +555,10 @@ def localizefq(iface):
         iface['cmp_mut_none_math'] = "Без справочника (математическая оценка SMM)"
         iface['cmp_mut_math_fallback'] = (
             "Математически оценивать отсутствующие локусы (SMM)")
+        iface['cmp_h1'] = "Гипотеза H1:"
+        iface['cmp_h2'] = "Альтернатива H2:"
+        iface['cmp_same_hyp_warn'] = (
+            "H1 и H2 совпадают — LR всегда равен 1 (неопределённо).")
     elif "ua" in lang or lang.startswith("uk"):
         iface['ch_inact_msg'] = "Неактивний канал"
         iface['aboutbtn'] = "О програмі"
@@ -808,6 +816,10 @@ def localizefq(iface):
         iface['cmp_mut_none_math'] = "Без довідника (математична оцінка SMM)"
         iface['cmp_mut_math_fallback'] = (
             "Математично оцінювати відсутні локуси (SMM)")
+        iface['cmp_h1'] = "Гіпотеза H1:"
+        iface['cmp_h2'] = "Альтернатива H2:"
+        iface['cmp_same_hyp_warn'] = (
+            "H1 і H2 збігаються — LR завжди дорівнює 1 (невизначено).")
     elif "ro" in lang:
         iface['ch_inact_msg'] = "Canal inactiv"
         iface['aboutbtn'] = "Despre program"
@@ -1063,6 +1075,10 @@ def localizefq(iface):
         iface['cmp_mut_none_math'] = "Fără tabel (doar estimare matematică SMM)"
         iface['cmp_mut_math_fallback'] = (
             "Estimează matematic locii lipsă (SMM)")
+        iface['cmp_h1'] = "Ipoteza H1:"
+        iface['cmp_h2'] = "Alternativa H2:"
+        iface['cmp_same_hyp_warn'] = (
+            "H1 și H2 sunt identice — LR este întotdeauna 1 (neconcludent).")
     elif "fr" in lang:
         iface['ch_inact_msg'] = "Canal inactif"
         iface['aboutbtn'] = "Au sujet de"
@@ -1326,6 +1342,10 @@ def localizefq(iface):
             "Aucune table (estimation mathématique SMM seule)")
         iface['cmp_mut_math_fallback'] = (
             "Estimer mathématiquement les locus manquants (SMM)")
+        iface['cmp_h1'] = "Hypothèse H1 :"
+        iface['cmp_h2'] = "Alternative H2 :"
+        iface['cmp_same_hyp_warn'] = (
+            "H1 et H2 sont identiques — le LR vaut toujours 1 (non concluant).")
     elif "bg" in lang:
         iface['ch_inact_msg'] = "Неактивен канал"
         iface['aboutbtn'] = "Относно програмата"
@@ -1579,6 +1599,10 @@ def localizefq(iface):
             "Без таблица (само математическа оценка SMM)")
         iface['cmp_mut_math_fallback'] = (
             "Математическа оценка за липсващи локуси (SMM)")
+        iface['cmp_h1'] = "Хипотеза H1:"
+        iface['cmp_h2'] = "Алтернатива H2:"
+        iface['cmp_same_hyp_warn'] = (
+            "H1 и H2 съвпадат — LR винаги е 1 (неубедително).")
     elif "de" in lang:
         iface['ch_inact_msg'] = "Inaktiver Kanal"
         iface['aboutbtn'] = "Über das Programm"
@@ -1841,6 +1865,10 @@ def localizefq(iface):
             "Keine Tabelle (nur mathematische SMM-Schätzung)")
         iface['cmp_mut_math_fallback'] = (
             "Fehlende Loci mathematisch schätzen (SMM)")
+        iface['cmp_h1'] = "Hypothese H1:"
+        iface['cmp_h2'] = "Alternative H2:"
+        iface['cmp_same_hyp_warn'] = (
+            "H1 und H2 sind identisch — LR ist immer 1 (nicht aussagekräftig).")
     elif "zh" in lang:  # Покрывает zh_CN, zh_TW, zh_HK. Можно уточнить до "zh_CN" при необходимости
         iface['ch_inact_msg'] = "未启用通道 "
         iface['aboutbtn'] = "关于 "
@@ -2046,3 +2074,6 @@ def localizefq(iface):
         iface['cmp_mut_table'] = "突变率参考表："
         iface['cmp_mut_none_math'] = "不使用参考表（仅 SMM 数学估算）"
         iface['cmp_mut_math_fallback'] = "对缺失基因座进行 SMM 数学估算"
+        iface['cmp_h1'] = "假设 H1："
+        iface['cmp_h2'] = "备择假设 H2："
+        iface['cmp_same_hyp_warn'] = "H1 与 H2 相同 — LR 恒为 1（无法得出结论）。"

@@ -1034,6 +1034,14 @@ class SOAPBridge(QObject):
         rel_name = params.get('relationship') or 'Unrelated'
         if rel_name not in RELATIONSHIPS:
             raise ValueError(f'Unknown relationship: {rel_name!r}')
+        alt_rel_name = (params.get('alt_relationship') or '').strip()
+        if alt_rel_name:
+            if alt_rel_name not in RELATIONSHIPS:
+                raise ValueError(
+                    f'Unknown alternative relationship: {alt_rel_name!r}')
+            alt_rel = RELATIONSHIPS[alt_rel_name]
+        else:
+            alt_rel = None
         acct_raw = params.get('account_mutations')
         acct_mut = str(acct_raw).strip().lower() in ('1', 'true', 'yes')
         mut_table = None
@@ -1051,6 +1059,7 @@ class SOAPBridge(QObject):
                     not in ('0', 'false', 'no'))
         return compare_kinship(
             calls1, calls2, table, RELATIONSHIPS[rel_name], theta,
+            alt_rel=alt_rel,
             account_mutations=acct_mut,
             mutation_table=mut_table,
             allow_math_fallback=allow_fb,

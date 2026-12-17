@@ -101,21 +101,68 @@ class ComparisonResult:
     mutations_enabled: bool = False
     mutation_source: str = ''
     n_mutated: int = 0
+    alt_relationship: str | None = None
 
 
-def verbal_conclusion(log10_stat: float) -> str:
-    if log10_stat > 6:
+def _verbal_support_tier(abs_log10: float) -> str:
+    if abs_log10 > 6:
         return 'Extremely strong support'
-    if log10_stat > 4:
+    if abs_log10 > 4:
         return 'Very strong support'
-    if log10_stat > 2:
+    if abs_log10 > 2:
         return 'Strong support'
-    if log10_stat > 1:
+    if abs_log10 > 1:
         return 'Moderate support'
+    return 'Limited support'
+
+
+def verbal_conclusion(
+        log10_stat: float,
+        h1: str | None = None,
+        h2: str | None = None,
+) -> str:
+    """SWGDAM 2016 verbal equivalent for a log10 likelihood ratio.
+
+    With default ``h1=None, h2=None`` (identity mode or legacy callers) and
+    for standard kinship against ``Unrelated``, preserves the classic
+    positive-tier / ``Inconclusive`` / ``Supports exclusion`` labels.
+    When comparing two general hypotheses ``H1`` vs ``H2`` (``h2`` is not
+    ``None`` and ``h2 != 'Unrelated'``), symmetric support tiers indicate
+    whether the evidence favours ``H1`` (log10 > 0) or ``H2`` (log10 < 0).
+    """
+    from math import isinf, isnan
+
+    if isnan(log10_stat):
+        if h1 and h2:
+            return f'Both H1 ({h1}) and H2 ({h2}) excluded'
+        return 'Both hypotheses excluded'
+
+    if h1 and h2 and h1 == h2:
+        return 'Inconclusive (H1 = H2)'
+
+    custom_h2 = bool(h1 and h2 and h2 != 'Unrelated')
+
+    if isinf(log10_stat):
+        if log10_stat > 0:
+            if custom_h2:
+                return f'Excludes H2 ({h2}); supports H1 ({h1})'
+            return 'Extremely strong support'
+        if custom_h2:
+            return f'Excludes H1 ({h1}); supports H2 ({h2})'
+        return 'Supports exclusion'
+
     if log10_stat > 0:
-        return 'Limited support'
-    if log10_stat >= 0:
+        tier = _verbal_support_tier(log10_stat)
+        if custom_h2:
+            return f'{tier} for H1 ({h1})'
+        return tier
+
+    if log10_stat == 0:
         return 'Inconclusive'
+
+    if custom_h2:
+        tier = _verbal_support_tier(-log10_stat)
+        return f'{tier} for H2 ({h2})'
     return 'Supports exclusion'
 
 
@@ -191,14 +238,16 @@ def combined_ki(table: FrequencyTable,
                 calls1: list[AlleleCall],
                 calls2: list[AlleleCall],
                 rel: Relationship,
-                theta: float = 0.0) -> float:
+                theta: float = 0.0,
+                alt_rel: Relationship | None = None) -> float:
     map1 = {c.marker: (c.allele1, c.allele2 or c.allele1) for c in calls1}
     map2 = {c.marker: (c.allele1, c.allele2 or c.allele1) for c in calls2}
     result = 1.0
     for marker in map1:
         if marker in map2:
-            result *= locus_ki(table, marker, map1[marker], map2[marker], rel,
-                               theta)
+            result *= locus_kinship_lr(
+                table, marker, map1[marker], map2[marker], rel,
+                alt_rel=alt_rel, theta=theta)
     return result
 
 
@@ -624,6 +673,56 @@ def locus_ki_with_mutation(
 
     p_hp = rel.k0 * p_k0 + rel.k1 * p_k1 + rel.k2 * p_k2
     return p_hp / p_hd
+
+
+def locus_kinship_lr(
+        table: FrequencyTable,
+        marker: str,
+        alleles1: tuple[str, str],
+        alleles2: tuple[str, str],
+        rel1: Relationship,
+        alt_rel: Relationship | None = None,
+        theta: float = 0.0,
+        mutation_spec: LocusMutationSpec | None = None,
+) -> float:
+    """Compute per-locus likelihood ratio ``LR = P(G1, G2 | H1) / P(G1, G2 | H2)``.
+
+    Because both ``locus_ki`` and ``locus_ki_with_mutation`` return
+    ``P(G1, G2 | H) / P(G1, G2 | Unrelated)`` against the same Balding-Nichols
+    baseline ``P(G1, G2 | Unrelated, theta)``, the general two-hypothesis LR
+    equals ``KI(H1) / KI(H2)``:
+
+    - When ``alt_rel`` is ``None`` or ``Unrelated`` ``(k0=1, k1=0, k2=0)``,
+      returns ``KI(H1)`` directly without extra work.
+    - When ``KI(H2) == 0`` and ``KI(H1) > 0`` (H2 strictly excluded), returns
+      ``float('inf')``.
+    - When both ``KI(H1) == 0`` and ``KI(H2) == 0`` (genotypes impossible
+      under both hypotheses), returns ``float('nan')``.
+    """
+    use_mut = mutation_spec is not None and mutation_spec.rate > 0.0
+    if use_mut:
+        ki1 = locus_ki_with_mutation(
+            table, marker, alleles1, alleles2, rel1, theta,
+            mutation_spec=mutation_spec)
+    else:
+        ki1 = locus_ki(table, marker, alleles1, alleles2, rel1, theta)
+
+    if alt_rel is None or (alt_rel.k0 == 1.0 and alt_rel.k1 == 0.0
+                           and alt_rel.k2 == 0.0):
+        return ki1
+
+    if use_mut:
+        ki2 = locus_ki_with_mutation(
+            table, marker, alleles1, alleles2, alt_rel, theta,
+            mutation_spec=mutation_spec)
+    else:
+        ki2 = locus_ki(table, marker, alleles1, alleles2, alt_rel, theta)
+
+    if ki2 > 0.0:
+        return ki1 / ki2
+    if ki1 > 0.0:
+        return float('inf')
+    return float('nan')
 
 
 @dataclass

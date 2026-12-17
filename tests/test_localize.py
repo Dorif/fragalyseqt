@@ -171,6 +171,9 @@ def test_keys_used_by_strider_mutations_and_theta_exist(lang, monkeypatch):
         'cmp_mut_table',
         'cmp_mut_none_math',
         'cmp_mut_math_fallback',
+        'cmp_h1',
+        'cmp_h2',
+        'cmp_same_hyp_warn',
     ):
         assert key in msg, f'{key} missing for LANG={lang!r}'
         assert msg[key].strip(), f'{key} is empty for LANG={lang!r}'

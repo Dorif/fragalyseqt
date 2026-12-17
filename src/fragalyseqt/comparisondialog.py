@@ -15,7 +15,7 @@
 
 from __future__ import annotations
 
-from math import isfinite, floor, log10
+from math import isfinite, isinf, isnan, floor, log10
 from os.path import isdir, join, dirname
 from os import listdir
 from pyqtgraph.Qt.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel,
@@ -47,6 +47,8 @@ _DEFAULT_TABLE_NAME = 'STRidER 2025 — Entire Database'
 
 
 def _fmt_lr(val: float) -> str:
+    if isnan(val):
+        return 'N/A'
     if not isfinite(val):
         return '∞' if val > 0 else '-∞'
     if val == 0:
@@ -295,15 +297,34 @@ class ComparisonDialog(QDialog):
         layout.addLayout(mode_row)
 
         rel_row = QHBoxLayout()
-        self._rel_label = QLabel(self._msg['cmp_relationship'])
+        self._rel_label = QLabel(
+            self._t('cmp_h1', self._msg['cmp_relationship']))
         self._rel_combo = QComboBox()
         for name in RELATIONSHIPS:
             self._rel_combo.addItem(name)
         self._rel_combo.setCurrentText('Half Siblings')
+        self._alt_rel_label = QLabel(
+            self._t('cmp_h2', 'Alternative H2:'))
+        self._alt_rel_combo = QComboBox()
+        for name in RELATIONSHIPS:
+            self._alt_rel_combo.addItem(name)
+        self._alt_rel_combo.setCurrentText('Unrelated')
         rel_row.addWidget(self._rel_label)
         rel_row.addWidget(self._rel_combo)
+        rel_row.addWidget(self._alt_rel_label)
+        rel_row.addWidget(self._alt_rel_combo)
         rel_row.addStretch()
         layout.addLayout(rel_row)
+
+        self._same_hyp_label = QLabel(
+            self._t(
+                'cmp_same_hyp_warn',
+                'H1 and H2 are identical — LR is always 1 (Inconclusive).',
+            ))
+        self._same_hyp_label.setStyleSheet('color: #b46400;')
+        self._same_hyp_label.setWordWrap(True)
+        self._same_hyp_label.setVisible(False)
+        layout.addWidget(self._same_hyp_label)
 
         mut_row = QHBoxLayout()
         self._mut_check = QCheckBox(
@@ -324,6 +345,8 @@ class ComparisonDialog(QDialog):
         layout.addWidget(self._mut_fallback_check)
 
         self._mode_id.toggled.connect(self._on_mode_changed)
+        self._rel_combo.currentIndexChanged.connect(self._on_mode_changed)
+        self._alt_rel_combo.currentIndexChanged.connect(self._on_mode_changed)
         self._mut_check.toggled.connect(self._on_mode_changed)
         self._mut_combo.currentIndexChanged.connect(self._on_mode_changed)
         self._on_mode_changed()
@@ -480,6 +503,11 @@ class ComparisonDialog(QDialog):
         ki = self._mode_ki.isChecked()
         self._rel_label.setEnabled(ki)
         self._rel_combo.setEnabled(ki)
+        self._alt_rel_label.setEnabled(ki)
+        self._alt_rel_combo.setEnabled(ki)
+        same_hyp = (ki and self._rel_combo.currentText()
+                    == self._alt_rel_combo.currentText())
+        self._same_hyp_label.setVisible(same_hyp)
         self._mut_check.setEnabled(ki)
         mut_on = ki and self._mut_check.isChecked()
         self._mut_label.setEnabled(mut_on)
@@ -565,6 +593,7 @@ class ComparisonDialog(QDialog):
                 theta_source=self._theta_source)
         else:
             rel = RELATIONSHIPS[self._rel_combo.currentText()]
+            alt_rel = RELATIONSHIPS[self._alt_rel_combo.currentText()]
             acct_mut = self._mut_check.isChecked()
             mut_key = self._mut_combo.currentData()
             mut_table = self._mut_tables.get(mut_key) if mut_key else None
@@ -575,6 +604,7 @@ class ComparisonDialog(QDialog):
                           else self._mut_fallback_check.isChecked())
             result = compare_kinship(
                 calls1, calls2, table, rel, theta,
+                alt_rel=alt_rel,
                 account_mutations=acct_mut,
                 mutation_table=mut_table,
                 allow_math_fallback=allow_math,
@@ -599,6 +629,9 @@ class ComparisonDialog(QDialog):
                  or 'sex discordance' in locus.note))
 
         extra_lines = []
+        if result.mode == 'kinship' and result.relationship:
+            h2_name = result.alt_relationship or 'Unrelated'
+            extra_lines.append(f'H1: {result.relationship} vs H2: {h2_name}')
         if result.theta_source:
             extra_lines.append(
                 f'θ = {result.theta:.4f} ({result.theta_source})')
@@ -632,7 +665,14 @@ class ComparisonDialog(QDialog):
             q_str = '/'.join(str(a) for a in l.alleles_q if a is not None)
             r_str = '/'.join(str(a) for a in l.alleles_r if a is not None)
             p2_str = f'{l.freq_a2:.4f}' if l.freq_a2 is not None else '—'
-            stat_str = f'{l.locus_stat:.4f}' if l.included else 'excl.'
+            if not l.included:
+                stat_str = 'excl.'
+            elif isnan(l.locus_stat):
+                stat_str = 'both excl.'
+            elif isinf(l.locus_stat):
+                stat_str = '∞'
+            else:
+                stat_str = f'{l.locus_stat:.4f}'
             for col, text in enumerate(
                     [l.marker, q_str, r_str,
                      f'{l.freq_a1:.4f}', p2_str, stat_str, l.note]):
@@ -644,6 +684,8 @@ class ComparisonDialog(QDialog):
                     contradicts = ('profile mismatch' in l.note
                                    or 'sex discordance' in l.note)
                     item.setForeground(red if contradicts else grey)
+                elif isnan(l.locus_stat):
+                    item.setForeground(red)
                 elif l.note.startswith('mutation ('):
                     item.setForeground(amber)
                 self._tbl.setItem(row, col, item)

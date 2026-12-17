@@ -382,8 +382,9 @@
           <xsd:element name="profile_id_r"   type="xsd:int"    minOccurs="0"/>
           <xsd:element name="database_r"     type="xsd:string" minOccurs="0"/>
           <xsd:element name="table_name"     type="xsd:string"/>
-          <xsd:element name="relationship"   type="xsd:string"/>
-          <xsd:element name="theta"          type="xsd:double" minOccurs="0"/>
+          <xsd:element name="relationship"     type="xsd:string"/>
+          <xsd:element name="theta"            type="xsd:double" minOccurs="0"/>
+          <xsd:element name="alt_relationship" type="xsd:string" minOccurs="0"/>
         </xsd:sequence></xsd:complexType>
       </xsd:element>
 
@@ -421,8 +422,9 @@
           <xsd:element name="profile_id_r"   type="xsd:int"    minOccurs="0"/>
           <xsd:element name="database_r"     type="xsd:string" minOccurs="0"/>
           <xsd:element name="table_name"     type="xsd:string"/>
-          <xsd:element name="relationship"   type="xsd:string"/>
-          <xsd:element name="theta"          type="xsd:double" minOccurs="0"/>
+          <xsd:element name="relationship"     type="xsd:string"/>
+          <xsd:element name="theta"            type="xsd:double" minOccurs="0"/>
+          <xsd:element name="alt_relationship" type="xsd:string" minOccurs="0"/>
         </xsd:sequence></xsd:complexType>
       </xsd:element>
 

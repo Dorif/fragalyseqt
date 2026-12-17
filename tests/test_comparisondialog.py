@@ -524,3 +524,74 @@ class TestKinshipMutationsAndManagerDialog:
         assert len(mgr._tables) == 1
         assert len(mgr._mut_tables) == 1
         assert mgr._mut_tables[0].name == 'Lab Mut'
+
+
+class TestFlexibleKinshipHypothesesUI:
+    def test_dialog_h1_vs_h2_controls_and_calculation(self, qapp, iface, db):
+        _store(db, 'Person A', 'Reference')
+        _store(db, 'Person B', 'Reference')
+        dlg = _dialog(iface, db=db)
+
+        # In identity mode both relationship combos are disabled and warning hidden
+        assert dlg._mode_id.isChecked()
+        assert not dlg._rel_combo.isEnabled()
+        assert not dlg._alt_rel_combo.isEnabled()
+        assert dlg._alt_rel_combo.currentText() == 'Unrelated'
+        assert not dlg._same_hyp_label.isVisibleTo(dlg)
+
+        # Switch to kinship mode: both combos enabled
+        dlg._mode_ki.setChecked(True)
+        assert dlg._rel_combo.isEnabled()
+        assert dlg._alt_rel_combo.isEnabled()
+
+        # Selecting identical H1 and H2 displays the warning and gives LR = 1
+        dlg._rel_combo.setCurrentText('Unrelated')
+        dlg._alt_rel_combo.setCurrentText('Unrelated')
+        assert dlg._same_hyp_label.isVisibleTo(dlg)
+        dlg._calculate()
+        assert dlg._last_result.combined_stat == pytest.approx(1.0)
+        assert dlg._last_result.verbal_scale == 'Inconclusive (H1 = H2)'
+
+        # Unrelated vs Full Siblings hides warning and favors H2
+        dlg._alt_rel_combo.setCurrentText('Full Siblings')
+        assert not dlg._same_hyp_label.isVisibleTo(dlg)
+        dlg._calculate()
+        res = dlg._last_result
+        assert res.relationship == 'Unrelated'
+        assert res.alt_relationship == 'Full Siblings'
+        assert res.combined_stat < 1.0
+        assert 'for H2 (Full Siblings)' in res.verbal_scale
+        assert 'H1: Unrelated vs H2: Full Siblings' in dlg._loci_val.text()
+
+    def test_dialog_renders_both_excluded_and_inf_cleanly(self, qapp, iface, db):
+        import math
+        c1 = [AlleleCall('D3S1358', '15', '15'), AlleleCall('vWA', '18', '18')]
+        c2 = [AlleleCall('D3S1358', '17', '17'), AlleleCall('vWA', '18', '18')]
+        store_profile(db, ReferenceProfile(name='P1', role='Reference', notes=None, calls=c1))
+        store_profile(db, ReferenceProfile(name='P2', role='Reference', notes=None, calls=c2))
+        dlg = _dialog(iface, db=db)
+        dlg._mode_ki.setChecked(True)
+        dlg._mut_check.setChecked(False)
+
+        # Both excluded (Parent-Child vs Identical twins)
+        dlg._rel_combo.setCurrentText('Parent-Child')
+        dlg._alt_rel_combo.setCurrentText('Identical twins')
+        dlg._calculate()
+        assert math.isnan(dlg._last_result.combined_stat)
+        assert dlg._lr_val.text() == 'N/A'
+        assert any(
+            dlg._tbl.item(r, 5).text() == 'both excl.'
+            for r in range(dlg._tbl.rowCount())
+        )
+
+        # H2 excluded only (Unrelated vs Parent-Child)
+        dlg._rel_combo.setCurrentText('Unrelated')
+        dlg._alt_rel_combo.setCurrentText('Parent-Child')
+        dlg._calculate()
+        assert math.isinf(dlg._last_result.combined_stat)
+        assert dlg._lr_val.text() == '∞'
+        assert any(
+            dlg._tbl.item(r, 5).text() == '∞'
+            for r in range(dlg._tbl.rowCount())
+        )
+

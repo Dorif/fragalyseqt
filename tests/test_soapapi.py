@@ -1089,3 +1089,100 @@ def test_analysis_profiles_crud_conflict_overwrite_and_apply(soap_env):
         status, root = soap_env.call(bad_body)
         assert status == 500
         assert root.findtext('.//faultcode') == 'soap:Client'
+
+
+def test_compare_kinship_soap_alt_relationship_and_pdf(soap_env, tmp_path):
+    import base64
+    from fragalyseqt.comparison import compare_kinship
+    from fragalyseqt.forensicstats import AlleleCall, RELATIONSHIPS
+    from fragalyseqt.freqdb import FrequencyTable, save_freq_table
+    from fragalyseqt.refprofile import ReferenceProfile, store_profile
+    import fragalyseqt.fragalyseqt as fq
+
+    win = soap_env.window
+    calls = [
+        AlleleCall('D3S1358', '15', '17'),
+        AlleleCall('vWA', '14', '15'),
+        AlleleCall('FGA', '22', '23'),
+    ]
+    p1 = store_profile(
+        win._refdb,
+        ReferenceProfile(name='KinA', role='Reference', notes=None, calls=calls))
+    p2 = store_profile(
+        win._refdb,
+        ReferenceProfile(name='KinB', role='Reference', notes=None, calls=calls))
+
+    tbl = FrequencyTable(
+        name='SoapH1H2Pop',
+        panel='',
+        population='SoapH1H2Pop',
+        markers={
+            'D3S1358': {'15': 0.331, '17': 0.239},
+            'vWA': {'14': 0.200, '15': 0.035},
+            'FGA': {'22': 0.178, '23': 0.150},
+        },
+        theta=0.01,
+    )
+    ft_dir = str(tmp_path / 'freqtables_h1h2')
+    save_freq_table(tbl, f'{ft_dir}/soap_h1h2.json')
+    orig_dir = fq._FREQTABLES_DIR
+    fq._FREQTABLES_DIR = ft_dir
+    try:
+        # CompareKinship H1=Full Siblings vs H2=Half Siblings
+        status, root = soap_env.call(
+            '<fq:CompareKinship>'
+            f'<fq:profile_id_q>{p1}</fq:profile_id_q>'
+            '<fq:database_q>refprofiles</fq:database_q>'
+            f'<fq:profile_id_r>{p2}</fq:profile_id_r>'
+            '<fq:database_r>refprofiles</fq:database_r>'
+            '<fq:table_name>SoapH1H2Pop</fq:table_name>'
+            '<fq:relationship>Full Siblings</fq:relationship>'
+            '<fq:alt_relationship>Half Siblings</fq:alt_relationship>'
+            '<fq:theta>0.0</fq:theta>'
+            '</fq:CompareKinship>'
+        )
+        assert status == 200
+        res_el = root.find(f'.//{_F}CompareKinshipResponse/{_F}result')
+        stat = float(res_el.findtext(f'{_F}combined_stat'))
+        verbal = res_el.findtext(f'{_F}verbal_scale')
+        expected = compare_kinship(
+            calls, calls, tbl, RELATIONSHIPS['Full Siblings'], theta=0.0,
+            alt_rel=RELATIONSHIPS['Half Siblings'])
+        assert stat == pytest.approx(expected.combined_stat, rel=1e-6)
+        assert verbal == expected.verbal_scale
+        assert 'for H1 (Full Siblings)' in verbal
+
+        # ExportKinshipPDF accepts alt_relationship and returns a valid PDF
+        status, root = soap_env.call(
+            '<fq:ExportKinshipPDF>'
+            f'<fq:profile_id_q>{p1}</fq:profile_id_q>'
+            '<fq:database_q>refprofiles</fq:database_q>'
+            f'<fq:profile_id_r>{p2}</fq:profile_id_r>'
+            '<fq:database_r>refprofiles</fq:database_r>'
+            '<fq:table_name>SoapH1H2Pop</fq:table_name>'
+            '<fq:relationship>Unrelated</fq:relationship>'
+            '<fq:alt_relationship>Full Siblings</fq:alt_relationship>'
+            '<fq:theta>0.0</fq:theta>'
+            '</fq:ExportKinshipPDF>'
+        )
+        assert status == 200
+        pdf_b64 = root.findtext(
+            f'.//{_F}ExportKinshipPDFResponse/{_F}pdf_b64')
+        assert base64.b64decode(pdf_b64).startswith(b'%PDF-')
+
+        # Unknown alt_relationship returns a soap:Client fault
+        status, root = soap_env.call(
+            '<fq:CompareKinship>'
+            f'<fq:profile_id_q>{p1}</fq:profile_id_q>'
+            '<fq:database_q>refprofiles</fq:database_q>'
+            f'<fq:profile_id_r>{p2}</fq:profile_id_r>'
+            '<fq:database_r>refprofiles</fq:database_r>'
+            '<fq:table_name>SoapH1H2Pop</fq:table_name>'
+            '<fq:relationship>Full Siblings</fq:relationship>'
+            '<fq:alt_relationship>NoSuchRel</fq:alt_relationship>'
+            '</fq:CompareKinship>'
+        )
+        assert status == 500
+        assert root.findtext('.//faultcode') == 'soap:Client'
+    finally:
+        fq._FREQTABLES_DIR = orig_dir

@@ -618,3 +618,98 @@ def test_strider_pooled_alleles_in_kinship_mutations_and_fst():
     )
     est = estimate_theta_wc([tbl_with_pooled, pop_b_with], markers=['Penta E'])
     assert est.theta == pytest.approx(0.0, abs=1e-9)
+
+
+def test_flexible_kinship_hypotheses_h1_vs_h2(book_table):
+    import math
+    from fragalyseqt.comparison import compare_kinship, export_comparison_csv
+    from fragalyseqt.forensicstats import (
+        combined_ki,
+        locus_kinship_lr,
+        verbal_conclusion,
+    )
+    from fragalyseqt.pdfreport import _build_html
+
+    full_sib = RELATIONSHIPS['Full Siblings']
+    calls = [
+        AlleleCall('D3S1358', '15', '17'),
+        AlleleCall('vWA', '14', '15'),
+        AlleleCall('FGA', '22', '23'),
+    ]
+
+    # 1. Default H2=Unrelated matches classic locus_ki and combined_ki
+    assert locus_kinship_lr(
+        book_table, 'D3S1358', ('15', '17'), ('15', '17'), full_sib, UNRELATED
+    ) == pytest.approx(
+        locus_ki(book_table, 'D3S1358', ('15', '17'), ('15', '17'), full_sib)
+    )
+
+    # 2. Arbitrary pair H1 vs H2 equals KI(H1) / KI(H2) and obeys symmetry
+    lr_fs_hs = combined_ki(book_table, calls, calls, full_sib, alt_rel=HALF_SIB)
+    lr_hs_fs = combined_ki(book_table, calls, calls, HALF_SIB, alt_rel=full_sib)
+    expected_ratio = (
+        combined_ki(book_table, calls, calls, full_sib)
+        / combined_ki(book_table, calls, calls, HALF_SIB)
+    )
+    assert lr_fs_hs == pytest.approx(expected_ratio, rel=1e-9)
+    assert lr_fs_hs * lr_hs_fs == pytest.approx(1.0, rel=1e-9)
+
+    # 3. With theta > 0 the common Unrelated denominator cancels identically
+    lr_theta = combined_ki(
+        book_table, calls, calls, full_sib, theta=0.03, alt_rel=HALF_SIB)
+    expected_theta = (
+        combined_ki(book_table, calls, calls, full_sib, theta=0.03)
+        / combined_ki(book_table, calls, calls, HALF_SIB, theta=0.03)
+    )
+    assert lr_theta == pytest.approx(expected_theta, rel=1e-9)
+
+    # 4. Identical profiles under Unrelated vs Full Siblings strongly favor H2
+    res_unrel_vs_fs = compare_kinship(
+        calls, calls, book_table, UNRELATED, theta=0.0, alt_rel=full_sib)
+    assert res_unrel_vs_fs.relationship == 'Unrelated'
+    assert res_unrel_vs_fs.alt_relationship == 'Full Siblings'
+    assert res_unrel_vs_fs.combined_stat < 1.0
+    assert res_unrel_vs_fs.log10_stat < 0.0
+    assert 'for H2 (Full Siblings)' in res_unrel_vs_fs.verbal_scale
+
+    # 5. Identical hypotheses (H1 == H2) yield LR = 1 (Inconclusive)
+    res_same = compare_kinship(
+        calls, calls, book_table, full_sib, theta=0.0, alt_rel=full_sib)
+    assert res_same.combined_stat == pytest.approx(1.0)
+    assert res_same.log10_stat == pytest.approx(0.0)
+    assert res_same.verbal_scale == 'Inconclusive (H1 = H2)'
+
+    # 6. CSV and PDF HTML reports carry both H1 and H2
+    res_fs_hs = compare_kinship(
+        calls, calls, book_table, full_sib, theta=0.0, alt_rel=HALF_SIB)
+    assert 'for H1 (Full Siblings)' in res_fs_hs.verbal_scale
+    csv_out = export_comparison_csv(res_fs_hs)
+    assert 'relationship,Full Siblings' in csv_out
+    assert 'alt_relationship,Half Siblings' in csv_out
+    html_out = _build_html(res_fs_hs)
+    assert 'H1: Full Siblings' in html_out
+    assert 'H2: Half Siblings' in html_out
+
+    # 7. One-sided exclusion of H2 (Unrelated vs Parent-Child with no shared allele)
+    p1 = [AlleleCall('D3S1358', '15', '15'), AlleleCall('vWA', '14', '15')]
+    p2 = [AlleleCall('D3S1358', '17', '17'), AlleleCall('vWA', '14', '15')]
+    res_h2_excl = compare_kinship(
+        p1, p2, book_table, UNRELATED, theta=0.0, alt_rel=PARENT_CHILD)
+    assert math.isinf(res_h2_excl.combined_stat) and res_h2_excl.combined_stat > 0
+    assert res_h2_excl.verbal_scale == (
+        'Excludes H2 (Parent-Child); supports H1 (Unrelated)')
+    assert '&infin;' in _build_html(res_h2_excl)
+
+    # 8. Mutual exclusion (Parent-Child vs Identical twins on discordant locus)
+    res_both_excl = compare_kinship(
+        p1, p2, book_table, PARENT_CHILD, theta=0.0, alt_rel=IDENTICAL)
+    assert math.isnan(res_both_excl.combined_stat)
+    assert math.isnan(res_both_excl.log10_stat)
+    assert res_both_excl.verbal_scale == (
+        'Both H1 (Parent-Child) and H2 (Identical twins) excluded')
+    html_both = _build_html(res_both_excl)
+    assert 'N/A' in html_both
+    assert 'both excl.' in html_both
+    assert verbal_conclusion(float('nan'), 'Parent-Child', 'Identical twins') == (
+        'Both H1 (Parent-Child) and H2 (Identical twins) excluded')
+
