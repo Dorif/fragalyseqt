@@ -37,6 +37,7 @@ classifiers = [
     "Natural Language :: French",
     "Natural Language :: Bulgarian",
     "Natural Language :: German",
+    "Natural Language :: Chinese (Simplified)",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",

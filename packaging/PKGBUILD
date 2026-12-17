@@ -5,10 +5,11 @@ pkgrel=1
 pkgdesc='DNA fragment analysis tool for capillary electrophoresis data (STR/MLPA/QF-PCR)'
 arch=('any')
 url='https://github.com/Dorif/fragalyseqt'
-license=('AGPL-3.0-only')
+license=('AGPL-3.0-or-later')
 depends=(
     'python'
     'python-pyqtgraph'
+    'python-numpy'
     'python-biopython'
     'python-scipy'
     'python-charset-normalizer'

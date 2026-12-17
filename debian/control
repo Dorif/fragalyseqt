@@ -11,6 +11,7 @@ Package: fragalyseqt
 Architecture: all
 Depends: python3 (>= 3.8), ${misc:Depends},
  python3-pyqtgraph (>= 0.11.0),
+ python3-numpy,
  python3-biopython (>= 1.58),
  python3-scipy (>= 1.5.0),
  python3-charset-normalizer,
@@ -22,7 +23,9 @@ Description: DNA fragment analysis tool
  Supports baseline correction and denoising, selective channel hiding,
  peak detection and sizing, allele binning using GeneMapper,
  GeneMarker and NCBI OSIRIS panels, stutter alleles filtering, CSV
- export, and CODIS CMF export and import (standard 3.2 and 3.3 plus
- Rapid Import). It also provides a reference-profile database with
- profile comparison and search, forensic STR statistics and allele
- frequency tables, and a SOAP API.
+ export, CODIS CMF export and import (standard 3.2 and 3.3 plus
+ Rapid Import), and DDEM 0.9 XML export. It also provides a
+ reference-profile database with profile comparison and search,
+ forensic STR statistics (identity LR, flexible H1 vs H2 kinship,
+ theta and mutation modelling) with allele frequency and mutation rate
+ tables, reusable analysis profiles, and a SOAP API.

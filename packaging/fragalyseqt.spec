@@ -7,7 +7,7 @@ URL:            https://github.com/Dorif/fragalyseqt
 Source0:        %{name}-%{version}.tar.gz
 
 %define _buildhost reproducible
-%define _buildtime 1778112000
+%define _buildtime 1797465600
 
 # Two builds are produced, deliberately: one on Fedora that installs on every
 # RPM distribution (openSUSE included), and one on ALT Linux, whose package
@@ -73,8 +73,12 @@ Recommends:     (python3-zeep or python-zeep)
 CE-machine-independent tool for fragment analysis data processing.
 Supports baseline correction and denoising, selective channel hiding,
 peak detection and sizing, allele binning using GeneMapper, GeneMarker
-and NCBI OSIRIS panels, stutter filtering, CSV export, and CODIS CMF
-export and import.
+and NCBI OSIRIS panels, stutter filtering, CSV export, CODIS CMF
+export and import (3.2, 3.3 and Rapid Import), and DDEM 0.9 XML
+export. It also provides a reference-profile database with profile
+comparison and search, forensic STR statistics (identity LR, flexible
+H1 vs H2 kinship, theta and mutation modelling) with allele frequency
+and mutation rate tables, reusable analysis profiles, and a SOAP API.
 
 %prep
 %setup -q
@@ -93,7 +97,6 @@ install -dm755 %{buildroot}/usr/bin
 cat > %{buildroot}/usr/bin/fragalyseqt << EOF
 #!/usr/bin/python3
 import sys
-sys.path.insert(0, '/usr/lib/fragalyseqt')
 sys.path.insert(0, '/usr/lib')
 from fragalyseqt.main import main
 main()
@@ -133,27 +136,34 @@ fi
 /usr/share/icons/hicolor/512x512/apps/fragalyseqt.png
 
 %changelog
-* Sat Jun 06 2026 Alexandr Dorif <dorif11@gmail.com> - 0.5.4-1
-
-- Forensic STR statistics: identity LR, kinship index (Fung & Hu 2008).
-- Allele frequency tables: NIST 1036 and STRidER 2025 bundled out of the box.
-- Reference profile database with append-only storage.
-- Profile comparison dialog with CODIS XML import and saved profiles.
-- Search profiles in database, PDF and CSV export of results.
-- Familias .fam frequency table parser.
-- SOAP API extended with 11 new operations; WSDL updated.
-- Frequency table and reference profile manager dialogs.
-- CODIS CMF export and import extended to standard 3.3 and the Rapid
-  Import CMF format (3.2 retained); CODIS XML import auto-detects the
-  format.
-- Smarter ILS ladder alignment: relative-spacing/ratio-of-ratios
-  consensus matcher fixes mis-alignment of sub-ladders.
-- Log-parabolic sub-datapoint peak refinement; recovery of true
-  height/area for saturated (clipped) peaks from their flanks, flagged
-  in the results table, CSV export and database.- Smart ILS ladder
-  alignment via relative spacing pattern matching.
-- Containerised build matrix for Ubuntu, Fedora, openSUSE and ALT Linux.
-- Distribution-specific Python dependency names.
+* Thu Dec 17 2026 Alexandr Dorif <dorif11@gmail.com> - 0.5.4-1
+- Forensic STR statistics: identity LR, flexible kinship hypothesis testing
+  (arbitrary H1 vs H2 pairs, Fung & Hu 2008), expanded theta (F_ST)
+  correction with an empirical/small-population estimator, and stepwise
+  mutation modelling (SMM) with bundled AABB 2025 literature mutation rates
+  and offline import (JSON, CSV/TSV, Familias .fam, STRidER XML).
+- Allele frequency tables: NIST 1036 and STRidER 2025 bundled out of the box
+  (STRidER 2025 Combined default), plus Familias .fam, GeneMarker, CSV/TSV
+  and STRidER import.
+- Reference profile database with append-only storage, search, comparison
+  dialog with CODIS XML import, and PDF/CSV report export.
+- CODIS CMF export and import extended to standard 3.3 and Rapid Import CMF
+  (3.2 retained) with format auto-detection; DDEM 0.9 DNA data exchange XML
+  export added (GUI and SOAP API).
+- Analysis parameter profiles (save, load, apply across tabs/batch and via
+  SOAP API) and toggleable allele labels in both combined and split views.
+- SOAP API extended to 34 operations with updated WSDL; frequency table,
+  mutation rate and reference profile manager dialogs; GeneMapper XML size
+  standard import with instant list refresh.
+- Smarter ILS ladder alignment (relative-spacing consensus matcher, sub-
+  ladders and missing early peaks) and log-parabolic sub-datapoint peak
+  refinement with saturated-peak flank recovery.
+- Simplified Chinese localisation (experimental; 8 UI languages total) with
+  full localisation key parity.
+- Security and thread-safety hardening: DTD/XXE-safe XML parsing (safexml),
+  URL/path validation on table imports, HTML-escaped PDF output, 0600 SOAP
+  settings permissions, thread-safe SQLite/SOAP/Qt marshalling, atomic JSON
+  writes, and modular decomposition of core modules.
 * Tue May 19 2026 Alexandr Dorif <dorif11@gmail.com> - 0.5.3-1
 - Smart ILS ladder alignment via relative spacing pattern matching.
 - Performance optimisations and code quality improvements.

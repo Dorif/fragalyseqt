@@ -21,7 +21,7 @@ container() {
   local image=$1 script=$2
   "$ENGINE" run --rm \
     -e VERSION="$VERSION" \
-    -e SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-1778112000}" \
+    -e SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-1797465600}" \
     -v "$REPO_ROOT:/src:ro" \
     -v "$OUT_DIR:/out" \
     "$image" bash -euxo pipefail -c "$script"
