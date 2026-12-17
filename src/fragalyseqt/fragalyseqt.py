@@ -234,7 +234,6 @@ class Ui_MainWindow(AnalysisMixin, PlotMixin, SessionMixin,
         settings_menu.addAction(act_soap)
         settings_menu.addSeparator()
         act_freq_mgr = QAction(ifacemsg['freq_tables_menu'], MainWindow)
-        act_freq_mgr.setShortcut("Ctrl+Shift+F")
         act_freq_mgr.triggered.connect(self.show_freq_tables)
         settings_menu.addAction(act_freq_mgr)
         act_panel = QAction(ifacemsg['importpanel'], MainWindow)
