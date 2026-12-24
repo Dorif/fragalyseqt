@@ -37,12 +37,12 @@ def render() -> tuple[str, str]:
             raise RuntimeError(f"Expected image reference not found: {local}")
         text = text.replace(local, remote, 1)
 
-    local_releasing = "[RELEASING.md](RELEASING.md)"
-    if local_releasing not in text:
-        raise RuntimeError(f"Expected documentation link not found: {local_releasing}")
+    local_references = "[REFERENCES.md](REFERENCES.md)"
+    if local_references not in text:
+        raise RuntimeError(f"Expected documentation link not found: {local_references}")
     text = text.replace(
-        local_releasing,
-        f"[RELEASING.md](https://github.com/Dorif/fragalyseqt/blob/v{version}/RELEASING.md)",
+        local_references,
+        f"[REFERENCES.md](https://github.com/Dorif/fragalyseqt/blob/v{version}/REFERENCES.md)",
         1,
     )
 

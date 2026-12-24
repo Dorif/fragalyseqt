@@ -12,10 +12,12 @@ electrophoresis fragment analysis data processing — including **forensic STR g
 
 ## Features
 
-- **Multi-dye CE signal processing**: Supports assays with up to 8 simultaneous dye channels,
-  selective channel hiding, non-Latin run names, and tolerant parsing of damaged files. Optional
-  baseline correction and denoising are available for noisy or crowded electropherograms. Peak
-  areas are calculated under a Gaussian peak model.
+- **Multi-dye CE signal processing**: Supports assays with up to 8 simultaneous dye channels
+  (including automatic channel 5/6 dye-label correction for Promega J6 dye-set runs such as
+  PowerPlex Fusion 6C in both `.fsa` and `.hid` files), selective channel hiding, non-Latin run
+  names, and tolerant parsing of damaged files. Optional baseline correction and denoising are
+  available for noisy or crowded electropherograms. Peak areas are calculated under a Gaussian
+  peak model.
 - **Robust sizing & ILS alignment**: Supports Linear, Cubic, and 5th-degree splines, LSQ-weighted
   splines (1st–5th order), pure LSQ sizing, and Global/Local Southern sizing
   (doi: 10.1016/0003-2697(79)90235-5). Automatic ILS ladder alignment handles degraded runs via
@@ -88,9 +90,6 @@ Install FragalyseQt with one supported Qt binding (`pyqt6`, `pyqt5`, or `pyside6
 python -m pip install "fragalyseqt[pyqt6]"
 fragalyseqt
 ```
-
-Maintainers can find the build, TestPyPI, and Trusted Publishing procedure in
-[RELEASING.md](RELEASING.md).
 
 ### Installation from pre-built packages
 
@@ -353,6 +352,9 @@ XML, or JSON files.
 User tables are stored as JSON files in `~/.local/share/fragalyseqt/freqtables/` and
 `~/.local/share/fragalyseqt/mutationrates/` (on Linux) and are immediately available for forensic
 statistics calculations.
+
+Full scientific and technical citations for the sizing algorithms, statistical models, bundled
+population datasets, and format specifications are listed in [REFERENCES.md](REFERENCES.md).
 
 ## Reference profiles and forensic comparison
 

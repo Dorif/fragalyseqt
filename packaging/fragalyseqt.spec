@@ -158,8 +158,13 @@ fi
 - Smarter ILS ladder alignment (relative-spacing consensus matcher, sub-
   ladders and missing early peaks) and log-parabolic sub-datapoint peak
   refinement with saturated-peak flank recovery.
+- Promega J6 dye set support: parse the ABIF DySN1 tag in .hid files and
+  swap displayed channel 5/6 dye labels and wavelengths so they match the
+  actual channel order in Promega J6 runs (e.g. PowerPlex Fusion 6C).
 - Simplified Chinese localisation (experimental; 8 UI languages total) with
   full localisation key parity.
+- Added scientific and technical bibliography (REFERENCES.md) and fixed
+  error-path handling when importing panels into the library.
 - Security and thread-safety hardening: DTD/XXE-safe XML parsing (safexml),
   URL/path validation on table imports, HTML-escaped PDF output, 0600 SOAP
   settings permissions, thread-safe SQLite/SOAP/Qt marshalling, atomic JSON
