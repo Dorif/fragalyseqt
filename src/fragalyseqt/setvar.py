@@ -97,6 +97,12 @@ def set_dye_array(fdata):
         if chk_key_valid(dwave[0], fdata) and fdata[dwave[0]] != 0:
             for i in drange:
                 darr[i] += (" " + str(fdata[dwave[i]]) + " nm")
+        if chk_key_valid("DySN1", fdata):
+            dysn1 = _decode_bytes(fdata["DySN1"]).lower()
+            if "promega" in dysn1 and "j6" in dysn1:
+                tmp1 = darr[4]
+                darr[4] = darr[5]
+                darr[5] = tmp1
     return darr
 
 

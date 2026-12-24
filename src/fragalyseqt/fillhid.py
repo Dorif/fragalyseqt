@@ -90,4 +90,23 @@ def parse_hid(fname, tmpabif, ifacemsg):
             tmpabif["Dye#1"] = min(int.from_bytes(HIDfile.read(2), 'big'), 8)
             for i in range(tmpabif["Dye#1"]):
                 tmpabif[UDATAC[i]] = None
+        if tmpabif.get("DySN1") is None:
+            dyeset = b'\x44\x79\x53\x4e\x00\x00\x00\x01'
+            dyeset_pos = s.find(dyeset)
+            if dyeset_pos != -1:
+                HIDfile.seek(dyeset_pos + 8, 0)
+                etype = int.from_bytes(HIDfile.read(2), 'big')
+                HIDfile.seek(dyeset_pos + 16, 0)
+                dsize = int.from_bytes(HIDfile.read(4), 'big')
+                if dsize <= 4:
+                    raw = HIDfile.read(dsize)
+                else:
+                    offset = int.from_bytes(HIDfile.read(4), 'big')
+                    HIDfile.seek(offset, 0)
+                    raw = HIDfile.read(dsize)
+                if etype == 18 and len(raw) >= 1:
+                    raw = raw[1:1 + raw[0]]
+                elif etype == 19:
+                    raw = raw.rstrip(b'\x00')
+                tmpabif["DySN1"] = raw
         fillarray.fill_char_array(tmpabif, HIDfile, s, UDATAC, _DYEN, _WAVELNG)

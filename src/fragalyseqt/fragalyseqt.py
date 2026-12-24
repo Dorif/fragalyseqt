@@ -846,7 +846,7 @@ class Ui_MainWindow(AnalysisMixin, PlotMixin, SessionMixin,
                             "DATA1": None, "DATA2": None, "DATA3": None,
                             "DATA4": None, "Dye#1": None, "DyeN1": None,
                             "DyeN2": None, "DyeN3": None, "DyeN4": None,
-                            "MODL1": None}}
+                            "DySN1": None, "MODL1": None}}
                     tmprecord = record()
 # Preventing data corruption in a case if target file is corrupted.
             tmpabif = tmprecord.annotations["abif_raw"]
@@ -874,9 +874,8 @@ class Ui_MainWindow(AnalysisMixin, PlotMixin, SessionMixin,
         return len(self.file_states) - 1
 
     def open_and_plot(self):
-        fnames, _ = FileDialog.getOpenFileNames(self,
-                                                'Open files for analysis',
-                                                homedir, ftype)
+        fnames, _ = FileDialog.getOpenFileNames(self, 'Open files', homedir,
+                                                ftype)
         if not fnames:
             return
         for fname in fnames:
