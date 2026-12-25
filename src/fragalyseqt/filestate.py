@@ -96,7 +96,7 @@ class _SplitPlot(PlotWidget):
 
     def wheelEvent(self, ev):
         s = self._fs
-        if not s.ch or not s.dyerange:
+        if s is None or self._mw is None or not s.ch or not s.dyerange:
             return
         n = len(s.dyerange)
         try:
@@ -176,3 +176,151 @@ class FileState:
         self.split_scrollbar = None
         # Cached peak TextItems per plot widget for fast in-place label toggle
         self._peak_label_cache = {}
+
+    def cleanup(self, tab_widget=None):
+        """Release Qt widgets, pyqtgraph views, signal closures, and data."""
+        self._peak_label_cache.clear()
+
+        for pw in (self.plot_widget, self.split_plot):
+            if pw is None:
+                continue
+            if hasattr(pw, '_mw'):
+                pw._mw = None
+            if hasattr(pw, '_fs'):
+                pw._fs = None
+            try:
+                pw.clear()
+            except RuntimeError:
+                pass
+            try:
+                pw.close()
+            except RuntimeError:
+                pass
+
+        if self.table_widget is not None:
+            try:
+                self.table_widget.clear()
+                self.table_widget.setRowCount(0)
+                self.table_widget.setColumnCount(0)
+            except RuntimeError:
+                pass
+
+        def _try_disconnect(obj, signal_name):
+            if obj is None:
+                return
+            sig = getattr(obj, signal_name, None)
+            if sig is None:
+                return
+            try:
+                sig.disconnect()
+            except (TypeError, RuntimeError, AttributeError):
+                pass
+
+        _try_disconnect(self.split_scrollbar, 'valueChanged')
+        _try_disconnect(self.profile_combo, 'currentIndexChanged')
+        _try_disconnect(self.save_profile_btn, 'clicked')
+        _try_disconnect(self.split_view_btn, 'toggled')
+        _try_disconnect(self.allele_labels_btn, 'toggled')
+        _try_disconnect(self.sidebar_toggle_btn, 'toggled')
+        _try_disconnect(self.getheight, 'valueChanged')
+        _try_disconnect(self.getwidth, 'valueChanged')
+        _try_disconnect(self.getprominence, 'valueChanged')
+        _try_disconnect(self.gethalfwin, 'valueChanged')
+        _try_disconnect(self.getpkwlen, 'valueChanged')
+        _try_disconnect(self.bcd, 'toggled')
+        _try_disconnect(self.sizecall, 'clicked')
+        _try_disconnect(self.panel_combo, 'currentIndexChanged')
+        _try_disconnect(self.allele_min_height, 'valueChanged')
+        _try_disconnect(self.homo_min_height, 'valueChanged')
+        _try_disconnect(self.batch_btn, 'clicked')
+        for cb in self.hidech:
+            _try_disconnect(cb, 'toggled')
+
+        # Drop references to large analysis arrays and raw ABIF buffers
+        self.abif_raw = None
+        self.dyerange = range(0)
+        self.Dye = []
+        self.udatac = []
+        self.ch = []
+        self.x_plot = []
+        self.farr = []
+        self.ladder_peaks_dp = None
+        self.size_std = []
+        self.peakpositions = array([])
+        self.peakheights = array([])
+        self.peakfwhms = array([])
+        self.peakchannels = array([])
+        self.peaksizes = array([])
+        self.peakareas = array([])
+        self.peaksaturated = array([], dtype=bool)
+        self.peakalleles = []
+        self.panel_data = {}
+
+        # Drop all per-tab widget references
+        self.plot_widget = None
+        self.table_widget = None
+        self.profile_combo = None
+        self.save_profile_btn = None
+        self.getheight = None
+        self.getwidth = None
+        self.getprominence = None
+        self.gethalfwin = None
+        self.getpkwlen = None
+        self.ILS = None
+        self.SM = None
+        self.sizecall = None
+        self.bcd = None
+        self.hidech = []
+        self.panel_combo = None
+        self.allele_min_height = None
+        self.homo_min_height = None
+        self.batch_btn = None
+        self.sidebar_controls = None
+        self.sidebar_toggle_btn = None
+        self.plot_stack = None
+        self.split_plot = None
+        self.split_view_btn = None
+        self.allele_labels_btn = None
+        self.split_scrollbar = None
+
+        if tab_widget is not None:
+            _destroy_widget(tab_widget)
+
+
+def _destroy_widget(widget):
+    """Detach and immediately free a Qt widget subtree when supported."""
+    try:
+        widget.hide()
+        widget.setParent(None)
+    except RuntimeError:
+        return
+    try:
+        from pyqtgraph.Qt import QtWidgets as _QtW  # noqa: F401
+        from PyQt6 import sip as _sip
+    except ImportError:
+        try:
+            from PyQt5 import sip as _sip
+        except ImportError:
+            try:
+                import sip as _sip
+            except ImportError:
+                _sip = None
+    if _sip is not None:
+        try:
+            if not _sip.isdeleted(widget):
+                _sip.delete(widget)
+            return
+        except (TypeError, RuntimeError):
+            pass
+    for mod_name in ('shiboken6', 'shiboken2'):
+        try:
+            shib = __import__(mod_name)
+            if shib.isValid(widget):
+                shib.delete(widget)
+            return
+        except (ImportError, TypeError, RuntimeError):
+            continue
+    try:
+        widget.deleteLater()
+    except RuntimeError:
+        pass

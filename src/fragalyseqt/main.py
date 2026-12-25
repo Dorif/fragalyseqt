@@ -27,6 +27,7 @@ class FragalyseApp(QMainWindow, fragalyseqt_ui.Ui_MainWindow):
 
     def closeEvent(self, event):
         self.shutdown_resources()
+        self._close_all_tabs()
         super(FragalyseApp, self).closeEvent(event)
 
 

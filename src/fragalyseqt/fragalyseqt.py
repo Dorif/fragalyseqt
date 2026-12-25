@@ -661,8 +661,18 @@ class Ui_MainWindow(AnalysisMixin, PlotMixin, SessionMixin,
         idx = self.file_tab.currentIndex()
         if idx < 0:
             return
+        tab_widget = self.file_tab.widget(idx)
         self.file_tab.removeTab(idx)
-        self.file_states.pop(idx)
+        state = self.file_states.pop(idx)
+        state.cleanup(tab_widget)
+
+    def _close_all_tabs(self):
+        while self.file_states:
+            idx = len(self.file_states) - 1
+            tab_widget = self.file_tab.widget(idx)
+            self.file_tab.removeTab(idx)
+            state = self.file_states.pop(idx)
+            state.cleanup(tab_widget)
 
     # Checkboxes w/o designations or with designations of nonexistent channels
     # would look weird, so let's inactivate them correctly.

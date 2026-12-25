@@ -18,10 +18,59 @@
 from os.path import basename
 from numpy import array, isnan as npisnan
 from pyqtgraph import TextItem
+from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
 
 from .setvar import set_graph_name
 
 _PEN_COLORS = ('b', 'g', 'y', 'r', 'orange', 'c', 'm', 'k')
+
+_IGNORES_TRANSFORMS = getattr(
+    getattr(QtWidgets.QGraphicsItem, 'GraphicsItemFlag',
+            QtWidgets.QGraphicsItem),
+    'ItemIgnoresTransformations',
+)
+_NO_PEN = getattr(getattr(QtCore.Qt, 'PenStyle', QtCore.Qt), 'NoPen')
+_NO_BRUSH = getattr(getattr(QtCore.Qt, 'BrushStyle', QtCore.Qt), 'NoBrush')
+_ANTIALIASING = getattr(
+    getattr(QtGui.QPainter, 'RenderHint', QtGui.QPainter),
+    'Antialiasing',
+)
+
+
+class _PeakLabelItem(TextItem):
+    """TextItem variant that avoids PyQt6 signal-slot leaks on ViewBox/scene.
+
+    Standard pyqtgraph.TextItem connects Python bound methods to ViewBox
+    sigRangeChanged/sigTransformChanged (via GraphicsItem._updateView) and to
+    GraphicsScene.sigPrepareForPaint (in paint).  In PyQt6 those connections
+    leak native memory every time labels are recreated or plots are cleared.
+    Using Qt's native ItemIgnoresTransformations keeps identical upright/angled
+    screen-space rendering without any signal subscriptions.
+    """
+
+    def __init__(self, text='', color=(30, 30, 30), anchor=(0, 1), angle=0):
+        super().__init__(text=text, color=color, anchor=anchor, angle=angle)
+        self.setFlag(_IGNORES_TRANSFORMS, True)
+
+    def _updateView(self):
+        pass
+
+    def updateTransform(self, force=False):
+        if not force:
+            return
+        t = QtGui.QTransform()
+        t.rotate(-self.angle)
+        self.setTransform(t)
+        self.updateTextPos()
+
+    def paint(self, p, *args):
+        if (self.border.style() != _NO_PEN
+                or self.fill.style() != _NO_BRUSH):
+            p.setPen(self.border)
+            p.setBrush(self.fill)
+            p.setRenderHint(_ANTIALIASING, True)
+            p.drawPolygon(
+                self.textItem.mapToParent(self.textItem.boundingRect()))
 
 
 class PlotMixin:
@@ -129,8 +178,8 @@ class PlotMixin:
                 y_pos = float(s.peakheights[j])
                 ti = None
                 if label:
-                    ti = TextItem(text=label, color=(30, 30, 30),
-                                  anchor=(0, 1))
+                    ti = _PeakLabelItem(text=label, color=(30, 30, 30),
+                                        anchor=(0, 1))
                     ti.setAngle(45)
                     ti.setFont(label_font)
                     ti.setPos(x_pos, y_pos)
