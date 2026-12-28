@@ -28,6 +28,16 @@ fragalyseqt (0.5.4-1) unstable; urgency=medium
     full localisation key parity.
   * Added scientific and technical bibliography (REFERENCES.md) and fixed
     error-path handling when importing panels into the library.
+  * Panel import and stutter filtering overhaul: support multiple minus/plus
+    bp-window stutter rules per locus (GeneMapper ID-X and GeneMarker HID,
+    e.g. PowerPlex Fusion 6C -4/-2 bp stutters), fix GeneMarker XML
+    DecimalStutterPer scaling and virtual-allele (Control='0') detection,
+    skip disabled loci, guard companion file merges, display virtual alleles
+    without '*' suffixes (retaining the virtual flag in panel definitions),
+    and skip OL/? labels (cleaning legacy '*' suffixes) in CODIS/DDEM export
+    and profile comparison.
+  * Fixed tab, plot widget and allele label memory leaks when closing or
+    re-rendering tabs.
   * Security and thread-safety hardening: DTD/XXE-safe XML parsing (safexml),
     URL/path validation on table imports, HTML-escaped PDF output, 0600 SOAP
     settings permissions, thread-safe SQLite/SOAP/Qt marshalling, atomic JSON

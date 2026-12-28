@@ -244,11 +244,14 @@ def test_stutterfilter_handles_missing_stutter_and_zero_parent_height():
             'dye': 'blue',
             'min_size': 160.0,
             'max_size': 220.0,
-            'stutter': {'minus': 0.15, 'plus': 0.05},
+            'stutter': [
+                {'type': 'minus', 'ratio': 0.15, 'min_bp': 3.25, 'max_bp': 4.75},
+                {'type': 'plus', 'ratio': 0.05, 'min_bp': 3.25, 'max_bp': 4.75},
+            ],
         },
     }
     res = apply_stutter_filter(
-        peaksizes=[120.0, 180.0, 184.0, 178.0],
+        peaksizes=[120.0, 180.0, 184.0, 179.8],
         peakheights=[500.0, 10.0, 0.0, 5.0],
         peakchannels=[1, 1, 1, 1],
         peakalleles=['D3S1358:15', 'vWA:14', 'vWA:15', 'vWA:OL'],

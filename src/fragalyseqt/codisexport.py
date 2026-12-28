@@ -275,7 +275,9 @@ def extract_loci(state, valid_loci=CODIS_LOCI):
         if not label or label in ("OL", "ILS") or ":" not in label:
             continue
         marker, allele = label.split(":", 1)
-        if not allele:
+        # Defensive strip for legacy saved sessions that may hold '*' suffixes.
+        allele = allele.rstrip("*")
+        if not allele or allele in ("OL", "?"):
             continue
         codis_name = to_codis_locus(marker, valid_loci)
         if codis_name is None:

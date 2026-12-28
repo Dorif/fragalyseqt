@@ -31,17 +31,23 @@
 #                 "dye": str | None, # GeneMapper colour word
 #                 "min_size": float | None, # coarse range lower bound
 #                 "max_size": float | None, # coarse range upper bound
-#                 "stutter": { # per-marker stutter thresholds
-#                     "minus": float | None, # n-1 ratio (e.g. 0.13)
-#                     "plus": float | None, # n+1 ratio (e.g. 0.01)
-#                 },
+#                 "repeat_unit": int | None, # repeat unit length in bp
+#                 "stutter": [ # per-marker bp-window stutter rules
+#                     {
+#                         "type": "minus" | "plus",
+#                         "ratio": float,
+#                         "min_bp": float,
+#                         "max_bp": float,
+#                     },
+#                     ...
+#                 ],
 #                 "alleles": [
 #                     {
 #                         "label": str,
 #                         "size": float | None, # None when no bins file
 #                         "left_bin": float | None,
 #                         "right_bin": float | None,
-#                         "virtual": bool, # ladder / OL allele
+#                         "virtual": bool, # True for virtual bins (not in allelic ladder)
 #                     },
 #                     ...
 #                 ],
@@ -62,7 +68,7 @@ from threading import RLock
 from .safexml import parse as _xmlparse
 from .setvar import CHANNEL_COLOR
 
-_LIBRARY_VERSION = 1
+_LIBRARY_VERSION = 2
 _PANEL_LIBRARY_LOCK = RLock()
 
 
@@ -94,7 +100,7 @@ def _parse_genemapper_panels(path):
     # "Panel name null"sections).
     # Returns dict[panel_name -> dict[marker_name -> marker_entry]].
     # Allele sizes are None until enriched by _parse_genemapper_bins().
-    # Stutter thresholds are None until enriched by _parse_genemapper_stutter().
+    # Stutter rules list is empty until enriched by _parse_genemapper_stutter().
     panels = {}
     current_panel = None
     with open(path, encoding='utf-8', errors='replace') as fh:
@@ -124,13 +130,22 @@ def _parse_genemapper_panels(path):
                 continue
             marker_name = parts[0].strip()
             dye = parts[1].strip().lower()
+            repeat_unit = None
+            if len(parts) > 5:
+                try:
+                    ru = int(float(parts[5].strip()))
+                    if ru > 0:
+                        repeat_unit = ru
+                except ValueError:
+                    repeat_unit = None
             allele_str = _extract_allele_list(parts)
             allele_labels = ([a.strip() for a in allele_str.split(',')
                               if a.strip()]
                              if allele_str else [])
             current_panel[marker_name] = {
                 'dye': dye, 'min_size': min_size, 'max_size': max_size,
-                'stutter': {'minus': None, 'plus': None},
+                'repeat_unit': repeat_unit,
+                'stutter': [],
                 # Allele sizes left as None; filled in if a Bins file is loaded
                 'alleles': [{'label': lbl, 'size': None, 'left_bin': None,
                              'right_bin': None, 'virtual': False}
@@ -197,10 +212,12 @@ def _parse_genemapper_stutter(path):
     #     Panel Name  <name>
     #     Marker Name <name>
     #     <ratio>  <window_lo>  <window_hi>  <type>  ...
-    # *type* is "Minus" (n-1) or "Plus" (n+1).  A marker may have several
-    # rows for the same type; the largest ratio is kept.
-    # Returns dict[panel_name -> dict[marker_name ->
-    #                                 {"minus": float|None, "plus": float|None}]]
+    # *type* is "Minus" (shorter than parent) or "Plus" (longer than parent).
+    # A marker may have several rows for the same type with distinct bp windows
+    # (e.g. -4 bp and -2 bp Minus stutters in D1S1656/SE33, or multiple Plus
+    # stutters in DYS19). Every positive-ratio row is kept as a rule with its
+    # exact [min_bp, max_bp] window.
+    # Returns dict[panel_name -> dict[marker_name -> list[rule_dict]]].
     all_stutter = {}
     current_panel_stutter = None
     current_marker = None
@@ -226,8 +243,7 @@ def _parse_genemapper_stutter(path):
                 if len(parts) > 1 and parts[1].strip():
                     current_marker = parts[1].strip()
                     if current_panel_stutter is not None:
-                        current_panel_stutter.setdefault(
-                            current_marker, {'minus': None, 'plus': None})
+                        current_panel_stutter.setdefault(current_marker, [])
                 continue
             # Stutter data row: ratio  window_lo  window_hi  type
             if current_marker is None or current_panel_stutter is None:
@@ -236,17 +252,22 @@ def _parse_genemapper_stutter(path):
                 continue
             try:
                 ratio = float(parts[0])
+                min_bp = float(parts[1])
+                max_bp = float(parts[2])
                 stype = parts[3].strip().lower()
             except ValueError:
                 continue
-            entry = current_panel_stutter.setdefault(
-                current_marker, {'minus': None, 'plus': None})
-            if stype == 'minus':
-                if entry['minus'] is None or ratio > entry['minus']:
-                    entry['minus'] = ratio
-            elif stype == 'plus':
-                if entry['plus'] is None or ratio > entry['plus']:
-                    entry['plus'] = ratio
+            if stype not in ('minus', 'plus') or ratio <= 0:
+                continue
+            if min_bp > max_bp:
+                min_bp, max_bp = max_bp, min_bp
+            rules = current_panel_stutter.setdefault(current_marker, [])
+            rules.append({
+                'type': stype,
+                'ratio': ratio,
+                'min_bp': min_bp,
+                'max_bp': max_bp,
+            })
     return all_stutter
 
 
@@ -269,7 +290,8 @@ def _apply_companion(path, parser, panels, key):
         else:
             continue
         for marker_name, value in marker_data.items():
-            target[marker_name][key] = value
+            if marker_name in target:
+                target[marker_name][key] = value
 
 
 def parse_genemapper(panels_path, bins_path='', stutter_path=''):
@@ -291,8 +313,8 @@ def parse_genemapper(panels_path, bins_path='', stutter_path=''):
     # dict[str, dict]
     # Unified panel dict. Multi-panel files yield multiple top-level keys. Without
     # bins file, allele sizes are None and only coarse marker-range binning is
-    # available (see assign_alleles). Without stutter file, stutter thresholds are
-    # None and no stutter filtering is applied for the affected markers.
+    # available (see assign_alleles). Without stutter file, stutter rules are
+    # empty and no stutter filtering is applied for the affected markers.
     panels = _parse_genemapper_panels(panels_path)
     _apply_companion(bins_path, _parse_genemapper_bins, panels, 'alleles')
     _apply_companion(stutter_path, _parse_genemapper_stutter, panels, 'stutter')
@@ -304,6 +326,30 @@ def parse_genemapper(panels_path, bins_path='', stutter_path=''):
 # ---------------------------------------------------------------------------
 
 
+def _parse_genemarker_stutter_ratio(lf, per_attr, dec_attr):
+    # Combine GeneMarker integer percentage and fractional percentage parts.
+    # GeneMarker XML stores DecimalStutterPer_* as ten-thousandths of a percent
+    # (e.g. StutterPer_N_L4='13', DecimalStutterPer_N_L4='5000' -> 13.5% -> 0.135).
+    raw_per = lf.get(per_attr)
+    if raw_per is None:
+        return None
+    raw_dec = lf.get(dec_attr)
+    try:
+        per = float(raw_per)
+        if raw_dec is None or not str(raw_dec).strip():
+            frac = 0.0
+        else:
+            dec_str = str(raw_dec).strip()
+            if '.' in dec_str:
+                dec_val = float(dec_str)
+                frac = dec_val if dec_val < 1.0 else dec_val / 10000.0
+            else:
+                frac = int(dec_str) / 10000.0
+        return round((per + frac) / 100.0, 6)
+    except (ValueError, TypeError):
+        return None
+
+
 def parse_genemarker(xml_path):
     # Parse a GeneMarker XML panel file.
 
@@ -311,15 +357,19 @@ def parse_genemarker(xml_path):
     # windows, and stutter ratios, so no companion files are needed.
 
     # Stutter thresholds are read from each locus's ``<LocusFilter>`` element:
-    #   * ``StutterPer_N_L4`` + ``DecimalStutterPer_N_L4`` → n-1 (minus) ratio
-    #   * ``StutterPer_N_R4`` + ``DecimalStutterPer_N_R4`` → n+1 (plus) ratio
+    #   * ``StutterPer_N_L4`` + ``DecimalStutterPer_N_L4`` → -1 repeat (minus)
+    #   * ``StutterPer_N_R4`` + ``DecimalStutterPer_N_R4`` → +1 repeat (plus)
+    #   * ``StutterPer_N_L2`` + ``DecimalStutterPer_N_L2`` → -2 bp (minus)
+    #   * ``StutterPer_N_R2`` + ``DecimalStutterPer_N_R2`` → +2 bp (plus)
+    #   * ``StutterPer_N_L8`` + ``DecimalStutterPer_N_L8`` → -2 repeats (minus)
 
     # The combined percentage is computed as
-    # ``(integer_part + decimal_part / 10) / 100``
-    # and stored as a fraction in the unified ``"stutter"`` dict.
+    # ``(integer_part + decimal_part / 10000) / 100``
+    # and stored as bp-window rules in the marker's ``"stutter"`` list, with
+    # repeat-multiple windows derived from ``<n_NucleotideRepeats>``.
 
-    # ``Control='1'`` alleles are allelic ladder reference peaks; they are
-    # flagged as virtual so the analyst can identify them in the output.
+    # ``Control='1'`` alleles are allelic ladder alleles (real bins);
+    # ``Control='0'`` alleles are virtual bins (not present in the ladder).
 
     # Returns the same unified dict as parse_genemapper().
 
@@ -332,29 +382,58 @@ def parse_genemarker(xml_path):
     if loci_node is None:
         return {panel_name: markers}
     for locus in loci_node.findall('Locus'):
-        marker_name = locus.findtext('MarkerTitle').strip()
-        dye_index = locus.findtext('DyeIndex').strip()
-        dye = CHANNEL_COLOR.get(int(dye_index))
-        min_size = float(locus.findtext('LowerBoundary'))
-        max_size = float(locus.findtext('UpperBoundary'))
+        enabled_txt = locus.findtext('Enabled')
+        if enabled_txt is not None and enabled_txt.strip() == '0':
+            continue
+        title_txt = locus.findtext('MarkerTitle')
+        dye_txt = locus.findtext('DyeIndex')
+        low_txt = locus.findtext('LowerBoundary')
+        high_txt = locus.findtext('UpperBoundary')
+        if not title_txt or dye_txt is None or low_txt is None or high_txt is None:
+            continue
+        marker_name = title_txt.strip()
+        try:
+            dye = CHANNEL_COLOR.get(int(dye_txt.strip()))
+            min_size = float(low_txt)
+            max_size = float(high_txt)
+        except ValueError:
+            continue
+        repeat_unit = None
+        rep_txt = locus.findtext('n_NucleotideRepeats')
+        if rep_txt is not None:
+            try:
+                ru = int(float(rep_txt.strip()))
+                if ru > 0:
+                    repeat_unit = ru
+            except ValueError:
+                repeat_unit = None
         # Stutter thresholds from <LocusFilter> element
-        stutter = {'minus': None, 'plus': None}
+        stutter = []
         lf = locus.find('LocusFilter')
         if lf is not None:
-
-            def _stutter_ratio(per_attr, dec_attr, _lf=lf):
-                try:
-                    per = float(_lf.get(per_attr))
-                    dec = float(_lf.get(dec_attr))
-                    ratio = (per + dec / 10.0) / 100.0
-                    return ratio
-                except (ValueError, TypeError):
-                    return None
-
-            stutter['minus'] = _stutter_ratio('StutterPer_N_L4',
-                                              'DecimalStutterPer_N_L4')
-            stutter['plus'] = _stutter_ratio('StutterPer_N_R4',
-                                             'DecimalStutterPer_N_R4')
+            r = float(repeat_unit if repeat_unit is not None else 4)
+            stutter_specs = (
+                ('minus', 'StutterPer_N_L4', 'DecimalStutterPer_N_L4',
+                 max(0.0, r - 0.75), r + 0.75),
+                ('plus', 'StutterPer_N_R4', 'DecimalStutterPer_N_R4',
+                 max(0.0, r - 0.75), r + 0.75),
+                ('minus', 'StutterPer_N_L2', 'DecimalStutterPer_N_L2',
+                 1.25, 2.75),
+                ('plus', 'StutterPer_N_R2', 'DecimalStutterPer_N_R2',
+                 1.25, 2.75),
+                ('minus', 'StutterPer_N_L8', 'DecimalStutterPer_N_L8',
+                 max(0.0, 2.0 * r - 0.75), 2.0 * r + 0.75),
+            )
+            for stype, per_attr, dec_attr, min_bp, max_bp in stutter_specs:
+                ratio = _parse_genemarker_stutter_ratio(lf, per_attr, dec_attr)
+                if ratio is None or ratio <= 0:
+                    continue
+                stutter.append({
+                    'type': stype,
+                    'ratio': ratio,
+                    'min_bp': min_bp,
+                    'max_bp': max_bp,
+                })
         alleles = []
         for allele_el in locus.findall('Allele'):
             label = allele_el.get('Label', '').strip()
@@ -365,15 +444,16 @@ def parse_genemarker(xml_path):
                 size = float(raw_size)
                 left_bin = float(allele_el.get('Left_Binning'))
                 right_bin = float(allele_el.get('Right_Binning'))
-            except ValueError:
+            except (ValueError, TypeError):
                 continue
-            virtual = allele_el.get('Control') == '1'
+            virtual = allele_el.get('Control') == '0'
             alleles.append({
                 'label': label, 'size': size, 'left_bin': left_bin,
                 'right_bin': right_bin, 'virtual': virtual,
             })
         markers[marker_name] = {
             'dye': dye, 'min_size': min_size, 'max_size': max_size,
+            'repeat_unit': repeat_unit,
             'stutter': stutter, 'alleles': alleles,
         }
     return {panel_name: markers}
@@ -426,7 +506,8 @@ def parse_osiris(xml_path, default_bin=0.5):
                 })
             markers[marker_name] = {
                 'dye': ch_to_color.get(ch_num), 'min_size': min_bp,
-                'max_size': max_bp, 'stutter': {'minus': None, 'plus': None},
+                'max_size': max_bp, 'repeat_unit': None,
+                'stutter': [],
                 'alleles': alleles,
             }
         if markers:
@@ -448,18 +529,22 @@ def has_bin_data(panel_data):
 
 
 def has_stutter_data(panel_data):
-    # Return True if at least one marker in the panel has a stutter ratio.
-    return any(marker['stutter']['minus'] is not None
-               or marker['stutter']['plus'] is not None
-               for panel in panel_data.values() for marker in panel.values())
+    # Return True if at least one marker in the panel has a stutter rule.
+    return any(bool(marker.get('stutter'))
+               for panel in panel_data.values()
+               for marker in panel.values())
 
 
 def load_panel(path):
-    # Detect format from file extension and delegate to the right parser.
-    # ``.xml`` → GeneMarker (parse_genemarker)
-    # ``.txt`` → GeneMapper (parse_genemapper, with auto-detected bins)
+    # Detect format from file extension and XML root tag, delegating to the
+    # matching parser:
+    # ``.xml`` with ``<KitData>`` → OSIRIS (parse_osiris)
+    # ``.xml`` otherwise          → GeneMarker (parse_genemarker)
+    # ``.txt``                    → GeneMapper (parse_genemapper)
     # Returns the unified panel dict.
     if path.lower().endswith('.xml'):
+        if _xml_root_tag(path) == 'KitData':
+            return parse_osiris(path)
         return parse_genemarker(path)
     return parse_genemapper(path)
 
@@ -491,10 +576,12 @@ def assign_alleles(peak_sizes, peak_channel_indices, panel_markers):
     # Returns
     # -------
     # list of str, same length as peak_sizes.
-    # Format: "MarkerName:Allele"  e.g. "D3S1358:14"
-    #         "MarkerName:?"       for range-only hits (no bin data)
-    #         "MarkerName:14*"     for virtual / allelic-ladder alleles
-    #         "OL"                 for no match (out of ladder)
+    # Format: "MarkerName:Allele"  e.g. "D3S1358:14" (same for virtual bins;
+    #                              the ``virtual`` flag is kept on the panel bin
+    #                              definition for future allelic-ladder support)
+    #         "MarkerName:OL"      marker dye/range matched, no bin covers peak
+    #         "MarkerName:?"       range-only hit (panel has no bin data)
+    #         ""                   peak outside all markers in the panel
 
     _has_bins = {
         name: any(a['size'] is not None for a in m['alleles'])
@@ -516,8 +603,7 @@ def assign_alleles(peak_sizes, peak_channel_indices, panel_markers):
                         continue
                     if (allele['size'] - allele['left_bin']
                         <= size <= allele['size'] + allele['right_bin']):
-                        suffix = '*' if allele['virtual'] else ''
-                        results[i] = f"{marker_name}:{allele['label']}{suffix}"
+                        results[i] = f"{marker_name}:{allele['label']}"
                         break
                 else:
                     # Dye and size range matched but no allele bin covers peak

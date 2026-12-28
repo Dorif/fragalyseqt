@@ -234,3 +234,29 @@ def test_profiles_from_ddem_xml(tmp_path):
     assert profiles[0].calls[0].marker == 'D8S1179'
     assert profiles[0].calls[0].allele1 == '12'
     assert profiles[0].calls[0].allele2 == '14'
+
+
+def test_allele_calls_from_state_strips_virtual_asterisk_and_skips_ol_question():
+    from types import SimpleNamespace
+    from fragalyseqt.comparison import allele_calls_from_state
+
+    state = SimpleNamespace(
+        peakalleles=[
+            'D3S1358:14*',
+            'D3S1358:15',
+            'D3S1358:14',
+            'vWA:OL',
+            'FGA:?',
+            'AMEL:X*',
+            'ILS',
+            '',
+        ],
+        peakheights=[500.0, 700.0, 300.0, 400.0, 350.0, 600.0, 1000.0, 100.0],
+    )
+    calls = {c.marker: c for c in allele_calls_from_state(state)}
+    assert set(calls.keys()) == {'D3S1358', 'AMEL'}
+    assert calls['D3S1358'].allele1 == '15'
+    assert calls['D3S1358'].allele2 == '14'
+    assert calls['AMEL'].allele1 == 'X'
+    assert calls['AMEL'].allele2 is None
+

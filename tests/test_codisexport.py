@@ -115,6 +115,26 @@ def test_extract_loci_filters_to_ddem_09_set():
     assert loci["TH01"] == ["9.3"]
 
 
+def test_extract_loci_strips_virtual_asterisk_and_skips_ol_question():
+    state = SimpleNamespace(
+        peaksizes=[100.0] * 6,
+        peakheights=[500.0, 600.0, 550.0, 400.0, 300.0, 450.0],
+        peakalleles=[
+            "D3S1358:14*",
+            "D3S1358:15",
+            "AMEL:X*",
+            "vWA:OL",
+            "FGA:?",
+            "D3S1358:14",
+        ],
+    )
+    loci = extract_loci(state)
+    assert loci == {
+        "D3S1358": ["14", "15"],
+        "AMEL": ["X"],
+    }
+
+
 def test_build_ddem_xml_structure_sequence_and_attributes():
     xml_str = build_ddem_xml(
         _sample_rows(),

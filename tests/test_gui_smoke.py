@@ -206,7 +206,7 @@ def test_batch_allele_min_height_filters_target_tabs(main_window):
             "dye": "blue",
             "min_size": target_sz - 10.0,
             "max_size": target_sz + 10.0,
-            "stutter": {"minus": None, "plus": None},
+            "stutter": [],
             "alleles": [
                 {
                     "label": "10",

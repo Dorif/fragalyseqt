@@ -188,6 +188,10 @@ def allele_calls_from_state(state) -> list[AlleleCall]:
         if ':' not in allele_str:
             continue
         marker, allele = allele_str.split(':', 1)
+        # Defensive strip for legacy saved sessions that may hold '*' suffixes.
+        allele = allele.rstrip('*')
+        if not allele or allele in ('OL', '?'):
+            continue
         by_marker.setdefault(marker, []).append((allele, float(height)))
 
     calls = []
