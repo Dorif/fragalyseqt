@@ -20,7 +20,8 @@ from .database import AnalysisProfileRecord
 DEFAULT_PROFILE_NAME = 'Default'
 ANALYSIS_PARAM_KEYS = (
     'min_height', 'min_width', 'min_prominence', 'halfwindow_width',
-    'peak_window', 'baseline_correction', 'size_standard', 'sizing_method',
+    'peak_window', 'baseline_correction',
+    'size_standard', 'sizing_method',
     'panel', 'allele_min_height', 'homo_min_height', 'size_call',
 )
 _INT_SPECS = {
@@ -34,7 +35,8 @@ _STRING_KEYS = ('size_standard', 'sizing_method', 'panel')
 DEFAULT_ANALYSIS_PARAMS = {
     'min_height': 75, 'min_width': 4, 'min_prominence': 75,
     'halfwindow_width': 15, 'peak_window': 51,
-    'baseline_correction': False, 'size_standard': 'GS600LIZ',
+    'baseline_correction': False,
+    'size_standard': 'GS600LIZ',
     'sizing_method': 'Local Southern', 'panel': '',
     'allele_min_height': 100, 'homo_min_height': 200, 'size_call': False,
 }
@@ -60,14 +62,18 @@ def _as_bool(value, key):
     raise ValueError('Invalid boolean value for %s: %r' % (key, value))
 
 
-def normalize_analysis_params(params, defaults=None):
+def normalize_analysis_params(params, defaults=None, *, ignore_unknown=False):
     """Return a complete, JSON-safe parameter mapping with validated values."""
     if not isinstance(params, dict):
         raise ValueError('params must be a mapping')
     unknown = set(params) - set(ANALYSIS_PARAM_KEYS)
     if unknown:
-        raise ValueError('Unknown analysis parameter(s): '
-                         + ', '.join(sorted(unknown)))
+        if ignore_unknown:
+            params = {k: v for k, v in params.items()
+                      if k in ANALYSIS_PARAM_KEYS}
+        else:
+            raise ValueError('Unknown analysis parameter(s): '
+                             + ', '.join(sorted(unknown)))
     result = dict(DEFAULT_ANALYSIS_PARAMS)
     if defaults:
         result.update(defaults)
@@ -108,7 +114,7 @@ def params_from_row(row):
         value = json.loads(row['params_json'])
     except (TypeError, ValueError) as exc:
         raise ValueError('Invalid stored analysis profile parameters') from exc
-    return normalize_analysis_params(value)
+    return normalize_analysis_params(value, ignore_unknown=True)
 
 
 def _clean_name(name):

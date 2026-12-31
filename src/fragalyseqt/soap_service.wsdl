@@ -35,6 +35,7 @@
           <xsd:element name="fwhm"        type="xsd:double"/>
           <xsd:element name="area"        type="xsd:double"/>
           <xsd:element name="allele"      type="xsd:string"/>
+          <xsd:element name="spu"         type="xsd:int"/>
           <xsd:element name="saturated"   type="xsd:boolean" minOccurs="0"/>
         </xsd:sequence>
       </xsd:complexType>

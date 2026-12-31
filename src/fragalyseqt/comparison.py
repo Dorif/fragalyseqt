@@ -182,7 +182,14 @@ def _kinship_pooled_ambiguity(
 
 def allele_calls_from_state(state) -> list[AlleleCall]:
     by_marker: dict[str, list[tuple[str, float]]] = {}
-    for allele_str, height in zip(state.peakalleles, state.peakheights):
+    corr_heights = getattr(state, 'peakheights_corrected', None)
+    heights = (
+        corr_heights
+        if (corr_heights is not None
+            and len(corr_heights) == len(state.peakalleles))
+        else state.peakheights
+    )
+    for allele_str, height in zip(state.peakalleles, heights):
         if not allele_str or allele_str in ('OL', 'ILS'):
             continue
         if ':' not in allele_str:

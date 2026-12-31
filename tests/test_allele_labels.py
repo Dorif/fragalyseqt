@@ -282,3 +282,32 @@ def test_allele_labels_toggle_fast_with_many_peaks(main_window):
     assert len(texts_off) == n_peaks
     assert texts_off[0] == '80.00'
     assert dt_off < 1.0
+
+
+def test_allele_labels_anchor_on_raw_height_and_keep_size_for_suppressed_spu(
+        main_window):
+    idx = main_window._load_file(_SAMPLE_HID)
+    s = main_window.file_states[idx]
+    s.should_sizecall = True
+    s.size_std = [100, 200, 300]
+    s.x_plot = list(range(len(s.ch[0])))
+    s.peakchannels = fq.array([1, 1])
+    s.peakpositions = fq.array([100.0, 150.0])
+    s.peaksizes = fq.array([120.5, 155.25])
+    # Peak 0: partial pull-up with A1 corrected height 1500 vs raw 1850
+    # Peak 1: suppressed pure pull-up (empty allele, SPU=1)
+    s.peakheights = fq.array([1500.0, 400.0])
+    s.peakheights_raw = fq.array([1850.0, 400.0])
+    s.peakspu = [1, 1]
+    s.peakalleles = ['D3S1358:14', '']
+
+    s.allele_labels_btn.setChecked(True)
+    main_window.replot(s)
+    items = [
+        item for item in s.plot_widget.plotItem.items
+        if isinstance(item, fq.TextItem)
+    ]
+    by_text = {item.toPlainText(): item for item in items}
+    assert set(by_text.keys()) == {'D3S1358:14', '155.25'}
+    assert by_text['D3S1358:14'].pos().y() == pytest.approx(1850.0)
+    assert by_text['155.25'].pos().y() == pytest.approx(400.0)

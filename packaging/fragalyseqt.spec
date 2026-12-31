@@ -72,13 +72,15 @@ Recommends:     (python3-zeep or python-zeep)
 %description
 CE-machine-independent tool for fragment analysis data processing.
 Supports baseline correction and denoising, selective channel hiding,
-peak detection and sizing, allele binning using GeneMapper, GeneMarker
-and NCBI OSIRIS panels, stutter filtering, CSV export, CODIS CMF
-export and import (3.2, 3.3 and Rapid Import), and DDEM 0.9 XML
-export. It also provides a reference-profile database with profile
-comparison and search, forensic STR statistics (identity LR, flexible
-H1 vs H2 kinship, theta and mutation modelling) with allele frequency
-and mutation rate tables, reusable analysis profiles, and a SOAP API.
+sub-datapoint peak detection with saturated-peak recovery, automatic
+cross-channel pull-up/pull-down filtering, fragment sizing, allele
+binning using GeneMapper, GeneMarker and NCBI OSIRIS panels, multi-
+window stutter filtering, CSV export, CODIS CMF export and import
+(3.2, 3.3 and Rapid Import), and DDEM 0.9 XML export. It also provides
+a reference-profile database with profile comparison and search,
+forensic STR statistics (identity LR, flexible H1 vs H2 kinship,
+theta and mutation modelling) with allele frequency and mutation rate
+tables, reusable analysis profiles, and a SOAP API.
 
 %prep
 %setup -q
@@ -163,16 +165,27 @@ fi
   actual channel order in Promega J6 runs (e.g. PowerPlex Fusion 6C).
 - Simplified Chinese localisation (experimental; 8 UI languages total) with
   full localisation key parity.
-- Added scientific and technical bibliography (REFERENCES.md) and fixed
-  error-path handling when importing panels into the library.
+- Added scientific and technical bibliography (REFERENCES.md, including
+  signal-processing, baseline correction, ILS alignment and pull-up
+  citations), updated README and localized About dialog across all 8 UI
+  languages, and fixed error-path handling when importing panels into the
+  library.
 - Panel import and stutter filtering overhaul: support multiple minus/plus
   bp-window stutter rules per locus (GeneMapper ID-X and GeneMarker HID,
-  e.g. PowerPlex Fusion 6C -4/-2 bp stutters), fix GeneMarker XML
+  e.g. PowerPlex Fusion 6C -4/-2 bp stutters), allow locus off-ladder
+  (MARKER:OL) peaks to act as stutter-filter parents, fix GeneMarker XML
   DecimalStutterPer scaling and virtual-allele (Control='0') detection,
   skip disabled loci, guard companion file merges, display virtual alleles
   without '*' suffixes (retaining the virtual flag in panel definitions),
   and skip OL/? labels (cleaning legacy '*' suffixes) in CODIS/DDEM export
   and profile comparison.
+- Model-based cross-channel pull-up / pull-down filtering (Goor et al. 2021
+  LMS + quadratic regression with always-on two-stage LoG/Ricker
+  morphological shape guard): runs automatically on multi-channel runs,
+  suppresses pure pull-up artifacts, restores partial and pull-down heights
+  before stutter/threshold calls, and integrates with peak tables, CSV/CODIS/
+  DDEM export and profile comparison; stored analysis profiles gracefully
+  ignore retired parameter keys.
 - Fixed tab, plot widget and allele label memory leaks when closing or
   re-rendering tabs.
 - Security and thread-safety hardening: DTD/XXE-safe XML parsing (safexml),

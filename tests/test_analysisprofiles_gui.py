@@ -36,6 +36,14 @@ from fragalyseqt.fragalyseqt import FileState, ifacemsg  # noqa: E402
 from fragalyseqt.main import FragalyseApp  # noqa: E402
 
 
+_KIT_DIR = os.path.join(
+    os.path.dirname(__file__), '..', 'docs', 'TEST_FILES', 'NIST',
+    'Single_Source', 'Promega PowerPlex Fusion 6C',
+)
+_SAMPLE_HID = os.path.join(_KIT_DIR, 'PPF6C_2800M.hid')
+_SAMPLE_HID_2 = os.path.join(_KIT_DIR, 'PPF6C_NTD01.hid')
+
+
 @pytest.fixture
 def isolated_window(qapp, tmp_path):
     win = FragalyseApp()
@@ -152,8 +160,9 @@ def test_settings_panel_labels_keep_compact_height_on_tall_window(
 
 
 def test_selecting_profile_applies_settings_and_default_restores(
-        isolated_window):
+        isolated_window, monkeypatch):
     win = isolated_window
+    monkeypatch.setattr(fq, 'msgbox', lambda *a, **kw: None)
     save_analysis_profile(
         win._db,
         'MLPA_Profile',
@@ -365,8 +374,10 @@ def test_readonly_tab_disables_profile_controls(isolated_window):
     assert st.save_profile_btn.isEnabled() is False
 
 
-def test_batch_process_selects_active_profile_in_all_tabs(isolated_window):
+def test_batch_process_selects_active_profile_in_all_tabs(
+        isolated_window, monkeypatch):
     win = isolated_window
+    monkeypatch.setattr(fq, 'msgbox', lambda *a, **kw: None)
     save_analysis_profile(
         win._db,
         'BatchProfile',
@@ -451,4 +462,117 @@ def test_batch_process_selects_active_profile_in_all_tabs(isolated_window):
         assert tab.profile_combo.currentData() == DEFAULT_PROFILE_NAME
         assert int(round(tab.getheight.value())) == (
             DEFAULT_ANALYSIS_PARAMS['min_height'])
+
+
+def test_selecting_preset_auto_runs_sizing_and_preserves_on_param_tweak(
+        isolated_window, monkeypatch):
+    # Regression: a saved preset with no panel (or saved with size_call=False
+    # before SizeCall was clicked) must still run sizing automatically when
+    # selected, without requiring a manual SizeCall click, and tweaking a
+    # parameter afterwards must keep sizing active.
+    dialogs = []
+    monkeypatch.setattr(
+        fq, 'msgbox',
+        lambda header, msg, kind: dialogs.append((header, msg, kind)),
+    )
+    win = isolated_window
+    save_analysis_profile(
+        win._db,
+        'Fusion6C_NoPanel',
+        {
+            'min_height': 75,
+            'min_width': 4,
+            'min_prominence': 75,
+            'halfwindow_width': 15,
+            'peak_window': 51,
+            'baseline_correction': False,
+            'size_standard': 'WEN-500',
+            'sizing_method': 'Local Southern',
+            'panel': '',
+            'allele_min_height': 100,
+            'homo_min_height': 200,
+            'size_call': False,
+        },
+        created_by='tester',
+    )
+
+    idx = win._load_file(_SAMPLE_HID)
+    st = win.file_states[idx]
+    assert len(st.peaksizes) == 0
+
+    preset_idx = st.profile_combo.findData('Fusion6C_NoPanel')
+    assert preset_idx > 0
+    st.profile_combo.setCurrentIndex(preset_idx)
+
+    assert dialogs == []
+    assert st.ILS.currentText() == 'WEN-500'
+    assert len(st.peaksizes) > 0
+    assert st.sizecall.isChecked() is False
+
+    # Saving a preset from GUI always persists size_call=True.
+    collected = win._collect_analysis_profile_params(st)
+    assert collected['size_call'] is True
+
+    # Tweaking a parameter after sizing keeps sizing active instead of
+    # dropping peaksizes back to empty.
+    st.getheight.setValue(150)
+    assert len(st.peaksizes) > 0
+
+    # Returning to Default resets back to unsized view.
+    st.profile_combo.setCurrentIndex(0)
+    assert len(st.peaksizes) == 0
+
+
+def test_batch_after_selecting_preset_sizes_all_tabs_without_manual_sizecall(
+        isolated_window, monkeypatch):
+    # Regression: selecting a saved preset (even with panel="" and stored
+    # size_call=False) and clicking "Process whole batch" must size every
+    # tab without having to press SizeCall manually first.
+    dialogs = []
+    monkeypatch.setattr(
+        fq, 'msgbox',
+        lambda header, msg, kind: dialogs.append((header, msg, kind)),
+    )
+    win = isolated_window
+    save_analysis_profile(
+        win._db,
+        'Fusion6C_Batch',
+        {
+            'min_height': 75,
+            'min_width': 4,
+            'min_prominence': 75,
+            'halfwindow_width': 15,
+            'peak_window': 51,
+            'baseline_correction': False,
+            'size_standard': 'WEN-500',
+            'sizing_method': 'Local Southern',
+            'panel': '',
+            'allele_min_height': 100,
+            'homo_min_height': 200,
+            'size_call': False,
+        },
+        created_by='tester',
+    )
+
+    idx1 = win._load_file(_SAMPLE_HID)
+    idx2 = win._load_file(_SAMPLE_HID_2)
+    st1 = win.file_states[idx1]
+    st2 = win.file_states[idx2]
+    win.file_tab.setCurrentIndex(idx1)
+
+    assert len(st1.peaksizes) == 0
+    assert len(st2.peaksizes) == 0
+
+    preset_idx = st1.profile_combo.findData('Fusion6C_Batch')
+    assert preset_idx > 0
+    st1.profile_combo.setCurrentIndex(preset_idx)
+    assert len(st1.peaksizes) > 0
+
+    st1.batch_btn.click()
+
+    assert dialogs == []
+    assert st2.profile_combo.currentData() == 'Fusion6C_Batch'
+    assert st2.ILS.currentText() == 'WEN-500'
+    assert len(st2.peaksizes) > 0
+
 

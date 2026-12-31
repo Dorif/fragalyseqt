@@ -25,8 +25,9 @@ This supports multiple minus and/or plus stutters per locus (e.g. -4 bp and
 -2 bp minus stutters in D1S1656 / D19S433 / SE33 / FGA, -2 repeats in
 GeneMarker, or multiple plus stutters in DYS19).
 
-For each locus, typed alleles are processed from tallest to shortest so that a
-peak already suppressed as stutter cannot cascade-suppress another peak.  For
+For each locus, labelled peaks (typed alleles, virtual alleles, and
+``MARKER:OL``) are processed from tallest to shortest so that a peak already
+suppressed as stutter cannot cascade-suppress another peak.  For
 each active parent peak (size ``sz_p``, height ``h_p``), any other peak in the
 same locus (typed allele, virtual allele, or ``MARKER:OL``) at distance
 ``dist`` (``sz_p - sz_c`` for "minus", ``sz_c - sz_p`` for "plus") falling
@@ -48,9 +49,8 @@ def _classify_label(label, marker):
     """Classify *label* for bp-window stutter filtering within *marker*.
 
     Returns ``(is_candidate, is_parent)``:
-      * Typed / virtual allele of *marker* → ``(True, True)``
-      * ``<marker>:OL``                    → ``(True, False)``
-      * Blank, ILS, ``?``, or another marker's label → ``(False, False)``
+      * Typed / virtual allele or ``<marker>:OL`` → ``(True, True)``
+      * Blank, ILS, bare ``OL``, ``?``, or other marker → ``(False, False)``
     """
     if not label or label in ("ILS", "OL"):
         return False, False
@@ -60,8 +60,6 @@ def _classify_label(label, marker):
             return False, False
     else:
         allele_part = label
-    if allele_part == "OL":
-        return True, False
     if not allele_part or allele_part == "?":
         return False, False
     return True, True

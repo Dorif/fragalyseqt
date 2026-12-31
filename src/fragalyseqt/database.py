@@ -187,6 +187,10 @@ class PeakCallRecord:
     # True when the peak clipped at the ADC ceiling and its height/area/fwhm
     # are Gaussian-flank estimates rather than measured values.
     saturated: bool = False
+    # Unified spectral pull-up / pull-down flag: 1 when confirmed pull-up or
+    # pull-down (pure, partial, partial_below_rfu), 0 otherwise (none or
+    # unconfirmed/uncertain).
+    spu: int = 0
 
 
 @dataclass
@@ -378,6 +382,10 @@ class _SQLiteBase:
                 # peaks default to 0 (not saturated).
                 'ALTER TABLE peak_call '
                 'ADD COLUMN saturated INTEGER NOT NULL DEFAULT 0',
+                # Unified binary SPU flag (0 = no/unconfirmed pull-up,
+                # 1 = confirmed spectral pull-up/pull-down).
+                'ALTER TABLE peak_call '
+                'ADD COLUMN spu INTEGER NOT NULL DEFAULT 0',
             ):
                 try:
                     self._conn.execute(ddl)
@@ -594,13 +602,14 @@ class SQLiteBackend(_ReferenceProfileMixin, _SQLiteBase, DatabaseBackend):
                 'INSERT INTO peak_call '
                 '(created_at,created_by,supersedes_id,run_id,channel,'
                 ' dye_name,position_dp,position_bp,height,area,fwhm,'
-                ' is_ladder,saturated)'
-                ' VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                ' is_ladder,saturated,spu)'
+                ' VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                 (self._now(), record.created_by, record.supersedes_id,
                  record.run_id, record.channel, record.dye_name,
                  record.position_dp, record.position_bp,
                  record.height, record.area, record.fwhm,
-                 int(record.is_ladder), int(record.saturated)))
+                 int(record.is_ladder), int(record.saturated),
+                 int(bool(record.spu))))
             if self._auto_commit:
                 self._conn.commit()
             return cur.lastrowid
@@ -878,7 +887,8 @@ CREATE TABLE IF NOT EXISTS peak_call (
     area            REAL,
     fwhm            REAL,
     is_ladder       INTEGER NOT NULL DEFAULT 0,
-    saturated       INTEGER NOT NULL DEFAULT 0
+    saturated       INTEGER NOT NULL DEFAULT 0,
+    spu             INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS allele_call (
     id              INTEGER PRIMARY KEY,

@@ -180,3 +180,11 @@ def test_keys_used_by_strider_mutations_and_theta_exist(lang, monkeypatch):
     assert '{n}' in msg['strider_updated_msg']
     assert '{name}' in msg['mut_updated_msg']
     assert '{n}' in msg['mut_updated_msg']
+
+
+@pytest.mark.parametrize('lang', NEUTRAL_LOCALES + TRANSLATED_LOCALES)
+def test_retired_pullup_control_keys_removed(lang, monkeypatch):
+    msg = _localize(monkeypatch, lang)
+    assert 'pullup_filter' not in msg
+    assert 'pullup_shape_guard' not in msg
+

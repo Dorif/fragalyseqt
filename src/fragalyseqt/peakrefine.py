@@ -55,35 +55,84 @@ _FWHM_PER_SIGMA = 2.3548200450309493
 _FLAT_REL = 1e-3
 # Number of consecutive at-ceiling samples that defines a clipped/flat peak.
 _MIN_PLATEAU_SAMPLES = 3
+# Standard 16-bit ADC ceilings (signed int16: 32767, unsigned uint16: 65535)
+# used to catch narrow 1-2 sample ceiling hits in raw instrument traces.
+_ADC_CEILINGS = ((32760.0, 32768.0), (65525.0, 65536.0))
+# Minimum amplitude for treating a 2-sample tie at the channel maximum as clip.
+_TWO_SAMPLE_MAX_MIN_RFU = 10000.0
 
 
-def refine_peak_positions(signal, positions):
+def _plateau_bounds(det_sig, peak_index, flat_rel=_FLAT_REL):
+    """Return ``(lo, hi, anchor, yc)`` for the flat-top plateau around *peak_index*.
+
+    If *det_sig* differs slightly from the peak-detection trace (e.g. raw ABIF
+    vs jBCD baseline-subtracted trace), snaps *anchor* to the local maximum
+    within ``[peak_index - 1, peak_index + 1]`` so an angled baseline cannot
+    push the plateau test off the raw flat top.
+    """
+    n = len(det_sig)
+    p = int(peak_index)
+    anchor = p
+    if 0 < p < n - 1:
+        local = det_sig[p - 1:p + 2]
+        anchor = p - 1 + int(local.argmax())
+    yc = float(det_sig[anchor])
+    thr = yc - max(abs(yc) * flat_rel, 1.0)
+    lo = anchor
+    while lo - 1 >= 0 and det_sig[lo - 1] >= thr:
+        lo -= 1
+    hi = anchor
+    while hi + 1 < n and det_sig[hi + 1] >= thr:
+        hi += 1
+    return lo, hi, anchor, yc
+
+
+def _is_narrow_ceiling_clip(yc, run, channel_max, flat_rel=_FLAT_REL):
+    """Detect 1-2 sample ADC-ceiling clipping without flagging normal peaks.
+
+    Catches two real-world cases missed by ``run >= 3``:
+      1. The peak touches a standard 16-bit ADC ceiling (32767 or 65535) AND
+         the channel itself never exceeds that ceiling (so 32-bit / .frf traces
+         that legitimately exceed 32767 are never falsely flagged).
+      2. Two adjacent samples tie at the channel's global maximum at high RFU
+         (>= 10 000 RFU), catching non-standard hardware ADC ceilings.
+    """
+    if yc <= 0.0:
+        return False
+    for lo_ceil, hi_ceil in _ADC_CEILINGS:
+        if lo_ceil <= yc <= hi_ceil and channel_max <= hi_ceil:
+            return True
+    if run >= 2 and yc >= _TWO_SAMPLE_MAX_MIN_RFU:
+        tol = max(abs(channel_max) * flat_rel, 1.0)
+        if yc >= channel_max - tol:
+            return True
+    return False
+
+
+def refine_peak_positions(signal, positions, raw_signal=None):
     # Return sub-datapoint-refined float positions for each integer peak index
-    # in *positions*, given the channel *signal*.  See module docstring.
+    # in *positions*, given the channel *signal*.  When *raw_signal* is given
+    # (e.g. raw ABIF before jBCD baseline subtraction), flat-top plateau
+    # detection runs on *raw_signal* so a tilted baseline cannot hide clipping.
     sig = array(signal, dtype=float64)
+    det_sig = array(raw_signal, dtype=float64) if raw_signal is not None else sig
     pos = array(positions)
     refined = pos.astype(float64)
     if not REFINE_PEAKS or len(pos) == 0:
         return refined
     n = len(sig)
+    use_raw = (len(det_sig) == n)
     for k in range(len(pos)):
         p = int(pos[k])
         if p <= 0 or p >= n - 1:
             continue  # edge peak — cannot form a 3-point window
-        yc = sig[p]
         # ── flat-top / saturated peak → plateau centre ──────────────────────
-        thr = yc - max(abs(yc) * _FLAT_REL, 1.0)
-        lo = p
-        while lo - 1 >= 0 and sig[lo - 1] >= thr:
-            lo -= 1
-        hi = p
-        while hi + 1 < n and sig[hi + 1] >= thr:
-            hi += 1
+        lo, hi, _, _ = _plateau_bounds(det_sig if use_raw else sig, p)
         if hi - lo + 1 >= _MIN_PLATEAU_SAMPLES:
             refined[k] = (lo + hi) / 2.0
             continue
         # ── log-parabolic (Gaussian-exact) else plain parabola ──────────────
-        yl, yr = sig[p - 1], sig[p + 1]
+        yl, yc, yr = sig[p - 1], sig[p], sig[p + 1]
         if yl > 0.0 and yc > 0.0 and yr > 0.0:
             a, b, c = log(yl), log(yc), log(yr)
         else:
@@ -120,34 +169,42 @@ ClippedPeakFit = namedtuple(
 def recover_clipped_peak(signal, peak_index, flat_rel=_FLAT_REL,
                          min_plateau=_MIN_PLATEAU_SAMPLES,
                          min_flank_per_side=2, max_flank_per_side=8,
-                         max_extrapolation=30.0, max_rms=0.15):
+                         max_extrapolation=30.0, max_rms=0.15,
+                         raw_signal=None, _channel_max=None):
     # Recover the true apex of a clipped/saturated peak from its unclipped
     # flanks, or return None when the peak is not clipped or the estimate is
-    # not trustworthy.  See section docstring.
+    # not trustworthy.  When *raw_signal* is provided, plateau bounds and ADC
+    # ceiling detection run on *raw_signal* (immune to jBCD baseline tilt),
+    # while flanks are fitted on *signal* so recovered height matches the
+    # baseline-corrected scale of the channel.
     sig = array(signal, dtype=float64)
     n = len(sig)
     p = int(peak_index)
     if p <= 0 or p >= n - 1:
         return None
-    ceiling = float(sig[p])
+    det_sig = (array(raw_signal, dtype=float64)
+               if raw_signal is not None and len(raw_signal) == n else sig)
+    lo, hi, anchor, raw_ceiling = _plateau_bounds(det_sig, p, flat_rel=flat_rel)
+    if raw_ceiling <= 0.0:
+        return None
+    run = hi - lo + 1
+    if run < min_plateau:
+        ch_max = (float(_channel_max) if _channel_max is not None
+                  else float(det_sig.max()))
+        if not _is_narrow_ceiling_clip(raw_ceiling, run, ch_max,
+                                       flat_rel=flat_rel):
+            return None  # not a flat-topped/clipped peak
+
+    ceiling = float(sig[lo:hi + 1].max())
     if ceiling <= 0.0:
         return None
-    # Plateau extent (the clipped region).
-    thr = ceiling - max(abs(ceiling) * flat_rel, 1.0)
-    lo = p
-    while lo - 1 >= 0 and sig[lo - 1] >= thr:
-        lo -= 1
-    hi = p
-    while hi + 1 < n and sig[hi + 1] >= thr:
-        hi += 1
-    if hi - lo + 1 < min_plateau:
-        return None  # not a flat-topped/clipped peak
+    flank_thr = ceiling - max(abs(ceiling) * flat_rel, 1.0)
 
     # Collect strictly-decreasing, positive, below-ceiling flank samples.
     def _flank(start, step):
         out = []
         i = start
-        prev = thr
+        prev = flank_thr
         while 0 <= i < n and len(out) < max_flank_per_side:
             y = float(sig[i])
             if y <= 0.0 or y >= prev:
@@ -165,7 +222,7 @@ def recover_clipped_peak(signal, peak_index, flat_rel=_FLAT_REL,
     xs = array([x for x, _ in left] + [x for x, _ in right], dtype=float64)
     ys = array([y for _, y in left] + [y for _, y in right], dtype=float64)
     # Centre x on the plateau to keep the quadratic well-conditioned.
-    x0 = float(p)
+    x0 = float(anchor)
     xc = xs - x0
     ln_y = log(ys)
     a, b, c = polyfit(xc, ln_y, 2)
@@ -187,37 +244,43 @@ def recover_clipped_peak(signal, peak_index, flat_rel=_FLAT_REL,
 
 
 def recover_saturated_peaks(signal, int_positions, refined_positions,
-                            heights, fwhms):
+                            heights, fwhms, raw_signal=None):
     # For each peak, recover the true apex of clipped peaks.  Returns
     # (positions, heights, fwhms, saturated_mask) where non-clipped peaks keep
     # their refined position / measured height / measured width, and clipped
     # peaks recoverable from their flanks get the Gaussian-fit apex (better
     # position), true height and true FWHM.  Clipped peaks that cannot be
     # recovered are still flagged saturated but keep their measured values.
+    #
+    # When *raw_signal* is provided (e.g. raw ABIF before jBCD), flat-top and
+    # ADC-ceiling detection run on *raw_signal* so jBCD's sloped baseline
+    # cannot strip the saturated flag from clipped peaks.
+    sig = array(signal, dtype=float64)
+    det_sig = (array(raw_signal, dtype=float64)
+               if raw_signal is not None and len(raw_signal) == len(sig)
+               else sig)
     pos = array(refined_positions, dtype=float64).copy()
     H = array(heights, dtype=float64).copy()
     F = array(fwhms, dtype=float64).copy()
     sat = zeros(len(int_positions), dtype=bool)
+    if len(int_positions) == 0 or len(sig) == 0:
+        return pos, H, F, sat
+    ch_max = float(det_sig.max())
     for k in range(len(int_positions)):
         p = int(int_positions[k])
-        # Cheap clip test: is there a flat top at this peak?
-        if p <= 0 or p >= len(signal) - 1:
+        if p <= 0 or p >= len(sig) - 1:
             continue
-        yc = float(signal[p])
-        thr = yc - max(abs(yc) * _FLAT_REL, 1.0)
-        run = 1
-        i = p - 1
-        while i >= 0 and signal[i] >= thr:
-            run += 1
-            i -= 1
-        i = p + 1
-        while i < len(signal) and signal[i] >= thr:
-            run += 1
-            i += 1
-        if run < _MIN_PLATEAU_SAMPLES:
+        lo, hi, _, raw_yc = _plateau_bounds(det_sig, p)
+        run = hi - lo + 1
+        is_clipped = (
+            run >= _MIN_PLATEAU_SAMPLES
+            or _is_narrow_ceiling_clip(raw_yc, run, ch_max)
+        )
+        if not is_clipped:
             continue
         sat[k] = True  # clipped (flagged even if not recoverable)
-        fit = recover_clipped_peak(signal, p)
+        fit = recover_clipped_peak(
+            sig, p, raw_signal=det_sig, _channel_max=ch_max)
         if fit is not None:
             pos[k] = fit.position
             H[k] = fit.height

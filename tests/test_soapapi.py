@@ -234,6 +234,7 @@ def test_wsdl_matches_soapserver_operations_and_types():
         'allele_min_height', 'homo_min_height', 'size_call',
     ]
     assert 'saturated' in ctypes['PeakRecord']
+    assert 'spu' in ctypes['PeakRecord']
     assert 'DDEMSpecimen' in ctypes
 
 
@@ -472,6 +473,8 @@ def test_get_and_set_analysis_params_with_new_fields(soap_env):
     assert p_el.findtext(f'{_F}allele_min_height') == '100'
     assert p_el.findtext(f'{_F}homo_min_height') == '200'
     assert p_el.findtext(f'{_F}baseline_correction') == 'false'
+    assert p_el.findtext(f'{_F}pullup_filter') is None
+    assert p_el.findtext(f'{_F}pullup_shape_guard') is None
     assert p_el.findtext(f'{_F}size_call') == 'false'
 
     # Update new and existing params
@@ -860,6 +863,7 @@ def test_readonly_session_negative_id_and_saturated_peak(soap_env):
     st.peakfwhms = nparray([5.0, 7.5])
     st.peakareas = nparray([26612.5, 335317.5])
     st.peaksaturated = nparray([False, True], dtype=bool)
+    st.peakspu = [0, 1]
     st.peakalleles = ['D3S1358:15', 'FGA:22']
 
     tab_w = win._create_tab_content(st)
@@ -874,7 +878,7 @@ def test_readonly_session_negative_id_and_saturated_peak(soap_env):
     assert sessions[0].findtext(f'{_F}file_name') == 'ro_sample.hid [RO]'
     assert sessions[0].findtext(f'{_F}instrument') != ''
 
-    # GetPeakTable exposes saturated flag
+    # GetPeakTable exposes saturated and spu flags
     status, root = soap_env.call(
         '<fq:GetPeakTable><fq:session_id>0</fq:session_id></fq:GetPeakTable>'
     )
@@ -883,6 +887,8 @@ def test_readonly_session_negative_id_and_saturated_peak(soap_env):
     assert len(peaks) == 2
     assert peaks[0].findtext(f'{_F}saturated') == 'false'
     assert peaks[1].findtext(f'{_F}saturated') == 'true'
+    assert peaks[0].findtext(f'{_F}spu') == '0'
+    assert peaks[1].findtext(f'{_F}spu') == '1'
 
     # SetAnalysisParams on readonly session must fail with soap:Client
     status, root = soap_env.call(

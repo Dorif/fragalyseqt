@@ -171,3 +171,66 @@ class TestRecoverSaturatedPeaks:
         pos, H, F, sat = recover_saturated_peaks(
             sig, ip, ref, [sig[ip[0]]], [9.0])
         assert not sat.any()
+
+    def test_jbcd_sloped_baseline_preserves_flat_top_via_raw_signal(self):
+        # Raw ABIF signal has a clipped flat top at 32767; subtracting a
+        # sloped jBCD-like baseline tilts the plateau in *signal*, which used
+        # to strip the saturated flag unless *raw_signal* is inspected.
+        x = np.arange(0, 120, dtype=float)
+        raw = _clipped(x, 60.0, 4.0, 60000.0, 32767.0)
+        tilted_baseline = 50.0 + 35.0 * (x - 60.0)
+        jbcd_sig = np.maximum(raw - tilted_baseline, 0.0)
+        ip = [int(np.argmax(jbcd_sig))]
+        ref = refine_peak_positions(jbcd_sig, ip, raw_signal=raw)
+        assert ref[0] == pytest.approx(60.0, abs=0.5)
+        pos, H, F, sat = recover_saturated_peaks(
+            jbcd_sig, ip, ref, [jbcd_sig[ip[0]]], [10.0], raw_signal=raw)
+        assert list(sat) == [True]
+        assert H[0] > 32767.0
+
+    def test_narrow_1_and_2_sample_adc_ceiling_clip_flagged(self):
+        # Narrow 1-2 sample hits at the 16-bit int16 ceiling (32767) must be
+        # flagged saturated when the channel never exceeds 32768.
+        x = np.arange(0, 100, dtype=float)
+        raw = _clipped(x, 50.0, 2.0, 35000.0, 32767.0)
+        assert int(np.sum(raw >= 32766.0)) <= 2
+        ip = [int(np.argmax(raw))]
+        ref = refine_peak_positions(raw, ip, raw_signal=raw)
+        _, H, _, sat = recover_saturated_peaks(
+            raw, ip, ref, [raw[ip[0]]], [5.0], raw_signal=raw)
+        assert list(sat) == [True]
+        assert H[0] >= 32767.0
+
+    def test_32bit_trace_exceeding_32767_not_falsely_flagged(self):
+        # On 32-bit / .frf traces that legitimately exceed 32767, a normal
+        # unclipped peak around 32767 must NOT be misclassified as saturated.
+        x = np.arange(0, 160, dtype=float)
+        raw = (_gaussian(x, 40.0, 3.0, amp=32767.0)
+               + _gaussian(x, 120.0, 3.0, amp=48000.0))
+        ip = [40, 120]
+        ref = refine_peak_positions(raw, ip, raw_signal=raw)
+        _, _, _, sat = recover_saturated_peaks(
+            raw, ip, ref, [raw[40], raw[120]], [7.0, 7.0], raw_signal=raw)
+        assert list(sat) == [False, False]
+
+    def test_two_sample_tie_at_high_channel_max_vs_low_rfu(self):
+        # A 2-sample flat tie at the channel maximum >= 10000 RFU flags a
+        # non-standard hardware ceiling; a low-RFU 2-sample tie does not.
+        x = np.arange(0, 80, dtype=float)
+        raw_hi = _clipped(x, 40.5, 2.0, 20000.0, 18000.0)
+        assert int(np.sum(raw_hi >= 17999.0)) == 2
+        ip_hi = [int(np.argmax(raw_hi))]
+        ref_hi = refine_peak_positions(raw_hi, ip_hi, raw_signal=raw_hi)
+        _, _, _, sat_hi = recover_saturated_peaks(
+            raw_hi, ip_hi, ref_hi, [raw_hi[ip_hi[0]]], [5.0],
+            raw_signal=raw_hi)
+        assert list(sat_hi) == [True]
+
+        raw_lo = _clipped(x, 40.5, 2.0, 600.0, 500.0)
+        assert int(np.sum(raw_lo >= 499.5)) == 2
+        ip_lo = [int(np.argmax(raw_lo))]
+        ref_lo = refine_peak_positions(raw_lo, ip_lo, raw_signal=raw_lo)
+        _, _, _, sat_lo = recover_saturated_peaks(
+            raw_lo, ip_lo, ref_lo, [raw_lo[ip_lo[0]]], [5.0],
+            raw_signal=raw_lo)
+        assert list(sat_lo) == [False]

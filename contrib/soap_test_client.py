@@ -64,10 +64,11 @@ def main():
     print(f'  {len(peaks)} peaks found')
     for p in peaks[:5]:
         allele = f'  allele={p.allele}' if p.allele else ''
+        spu = f'  SPU={p.spu}' if getattr(p, 'spu', 0) else ''
         size = f'  size={p.size_bp:.2f} bp' if p.size_bp == p.size_bp else ''
         print(f'  ch{p.channel} {p.dye_name:8s}'
               f'  pos={p.position_dp:8.2f}'
-              f'  h={p.height:7.1f}{size}{allele}')
+              f'  h={p.height:7.1f}{size}{allele}{spu}')
     if len(peaks) > 5:
         print(f'  ... and {len(peaks) - 5} more')
 

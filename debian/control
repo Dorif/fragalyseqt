@@ -21,11 +21,12 @@ Suggests: python3-zeep
 Description: DNA fragment analysis tool
  CE-machine-independent tool for fragment analysis data processing.
  Supports baseline correction and denoising, selective channel hiding,
- peak detection and sizing, allele binning using GeneMapper,
- GeneMarker and NCBI OSIRIS panels, stutter alleles filtering, CSV
- export, CODIS CMF export and import (standard 3.2 and 3.3 plus
- Rapid Import), and DDEM 0.9 XML export. It also provides a
- reference-profile database with profile comparison and search,
- forensic STR statistics (identity LR, flexible H1 vs H2 kinship,
- theta and mutation modelling) with allele frequency and mutation rate
- tables, reusable analysis profiles, and a SOAP API.
+ sub-datapoint peak detection with saturated-peak recovery, automatic
+ cross-channel pull-up/pull-down filtering, fragment sizing, allele
+ binning using GeneMapper, GeneMarker and NCBI OSIRIS panels, multi-
+ window stutter filtering, CSV export, CODIS CMF export and import
+ (standard 3.2 and 3.3 plus Rapid Import), and DDEM 0.9 XML export.
+ It also provides a reference-profile database with profile comparison
+ and search, forensic STR statistics (identity LR, flexible H1 vs H2
+ kinship, theta and mutation modelling) with allele frequency and
+ mutation rate tables, reusable analysis profiles, and a SOAP API.

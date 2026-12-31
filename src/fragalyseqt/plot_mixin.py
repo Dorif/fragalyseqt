@@ -152,6 +152,12 @@ class PlotMixin:
         show_alleles = self._show_alleles
         n_sizes = len(s.peaksizes)
         n_alleles = len(s.peakalleles)
+        raw_heights = getattr(s, 'peakheights_raw', None)
+        label_heights = (
+            raw_heights
+            if raw_heights is not None and len(raw_heights) == len(s.peakchannels)
+            else s.peakheights
+        )
         was_enabled = pw.updatesEnabled()
         pw.setUpdatesEnabled(False)
         try:
@@ -170,12 +176,15 @@ class PlotMixin:
                 elif allele:
                     allele_label = allele
                 else:
+                    # Keep peak size on uncalled peaks (including SPU=1 pure
+                    # pull-ups) so size is visible on the trace for future
+                    # manual peak editing.
                     allele_label = size_label
                 if not size_label and not allele_label:
                     continue
                 label = allele_label if show_alleles else size_label
                 x_pos = sz if valid_sz else float(s.peakpositions[j])
-                y_pos = float(s.peakheights[j])
+                y_pos = float(label_heights[j])
                 ti = None
                 if label:
                     ti = _PeakLabelItem(text=label, color=(30, 30, 30),
@@ -355,13 +364,16 @@ class PlotMixin:
             # the last member of x_plot array should have the biggest size.
             x_max = s.x_plot[len(s.x_plot)-1]
             s.plot_widget.setLabel('bottom', 'Size, bases', color='k')
-            max_ladder = max(s.size_std)
-            if max_ladder+200 < x_max:
-                max_x = max_ladder+200
-            # EXTREMELY weird situation, but it sometimes happens, e.g. for low
-            # CE data quality with a lot of noise or poorly injected ladder.
-            elif max_ladder > x_max:
-                max_x = max_ladder
+            if s.size_std:
+                max_ladder = max(s.size_std)
+                if max_ladder+200 < x_max:
+                    max_x = max_ladder+200
+                # EXTREMELY weird situation, but it sometimes happens, e.g. for low
+                # CE data quality with a lot of noise or poorly injected ladder.
+                elif max_ladder > x_max:
+                    max_x = max_ladder
+                else:
+                    max_x = x_max
             else:
                 max_x = x_max
         else:

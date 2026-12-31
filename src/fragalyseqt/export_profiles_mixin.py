@@ -59,6 +59,17 @@ class ExportProfilesMixin:
         if any(s.peakalleles):
             pdarray.append(s.peakalleles)
             header += ['Allele']
+        # Unified SPU column (always shown): 1 if spectral pull-up/pull-down
+        # was confirmed (pure, partial, partial_below_rfu), 0 otherwise.
+        n_peaks = len(s.peakchannels)
+        raw_spu = getattr(s, 'peakspu', None)
+        spu_col = (
+            [int(bool(x)) for x in raw_spu]
+            if raw_spu is not None and len(raw_spu) == n_peaks
+            else [0] * n_peaks
+        )
+        pdarray.append(spu_col)
+        header += ['SPU']
         # Saturated column (only when some peak clipped): height/FWHM/area for
         # those peaks are Gaussian-flank estimates, not measured values.
         if len(s.peaksaturated) and bool(npany(s.peaksaturated)):

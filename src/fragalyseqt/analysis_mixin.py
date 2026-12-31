@@ -33,6 +33,7 @@ from numpy.polynomial.polynomial import Polynomial
 from scipy.interpolate import splev, splrep
 from scipy.signal import find_peaks
 
+from .analysisprofiles import DEFAULT_PROFILE_NAME
 from .filestate import FileState
 from .jbcd import jbcd
 from .ladderalign import align_ils_peaks
@@ -41,6 +42,7 @@ from .peakrefine import (
     recover_saturated_peaks,
     refine_peak_positions as _refine_peak_positions,
 )
+from .pullup import analyze_pullup
 from .setvar import (
     set_knots,
     set_lsq_ord,
@@ -120,7 +122,7 @@ class AnalysisMixin:
             # Guard: tell reanalyse() not to re-trigger the auto-sizing that
             # just failed, otherwise panel_data being set would cause a loop.
             self._sizing_recovery = True
-            self.reanalyse(s)
+            self.reanalyse(s, explicit_sizecall=True)
             self._sizing_recovery = False
 
         # Detecting peaks and calculating peaks data.
@@ -176,7 +178,8 @@ class AnalysisMixin:
                     p = max(p // 2, 1)
                     w = max(w // 2, 2)
                 # Refine all detected ILS peak positions before alignment.
-                all_refined = _refine_peak_positions(ils_data, ILSP[0])
+                all_refined = _refine_peak_positions(
+                    ils_data, ILSP[0], raw_signal=s.abif_raw[ils_channel])
                 all_heights = ILSP[1]['peak_heights']
                 _dye_keys = [s.udatac[c] for c in s.dyerange]
 
@@ -223,7 +226,9 @@ class AnalysisMixin:
                         hr = max(hr // 2, 1)
                         pr = max(pr // 2, 1)
                         wr = max(wr // 2, 2)
-                    refined_r = _refine_peak_positions(ils_data, ILSP_r[0])
+                    refined_r = _refine_peak_positions(
+                        ils_data, ILSP_r[0],
+                        raw_signal=s.abif_raw[ils_channel])
                     heights_r = ILSP_r[1]['peak_heights']
                     aligned_r = align_ils_peaks(refined_r, s.size_std,
                                                 heights_r)
@@ -250,7 +255,8 @@ class AnalysisMixin:
                     # legacy "take the last n_expected peaks" heuristic.
                     beginning_index = len(ILSP[0]) - n_expected
                     ladder_peaks = _refine_peak_positions(
-                        ils_data, ILSP[0][beginning_index:])
+                        ils_data, ILSP[0][beginning_index:],
+                        raw_signal=s.abif_raw[ils_channel])
                     _size_std_used = sz_std_arr
                 else:
                     # Per-size NaN means that size could not be matched
@@ -310,15 +316,18 @@ class AnalysisMixin:
             chP = list(executor.map(_detect_peaks, s.dyerange))
         for chnum in s.dyerange:
             int_pos = chP[chnum][0]
-            refined_pos = _refine_peak_positions(s.ch[chnum], int_pos)
+            raw_ch = s.abif_raw[s.udatac[chnum]]
+            refined_pos = _refine_peak_positions(
+                s.ch[chnum], int_pos, raw_signal=raw_ch)
             ch_heights = chP[chnum][1]['peak_heights']
             ch_fwhms = chP[chnum][1]['widths']
             # Recover true apex of clipped/saturated peaks from their unclipped
-            # flanks; clipped peaks are flagged and (when recoverable) get the
-            # Gaussian-fit height/FWHM so area, stutter ratios and reported
-            # heights reflect the true peak rather than the ADC ceiling.
+            # flanks; flat-top / ADC-ceiling detection runs on raw_ch (pre-jBCD)
+            # so a tilted jBCD baseline cannot strip the saturated flag, while
+            # Gaussian flank fitting runs on s.ch[chnum].
             refined_pos, ch_heights, ch_fwhms, ch_sat = recover_saturated_peaks(
-                s.ch[chnum], int_pos, refined_pos, ch_heights, ch_fwhms)
+                s.ch[chnum], int_pos, refined_pos, ch_heights, ch_fwhms,
+                raw_signal=raw_ch)
             _positions.append(refined_pos)
             _heights.append(ch_heights)
             _fwhms.append(ch_fwhms)
@@ -351,6 +360,8 @@ class AnalysisMixin:
         s.peakareas = around(multiply(s.peakheights, s.peakfwhms) * 1.0645, 2)
         s.peaksizes = around(s.peaksizes, 2)
         s.peakheights = around(s.peakheights, 2)
+        s.peakheights_raw = s.peakheights.copy()
+        s.peakspu = [0] * len(s.peakchannels)
         s.peakfwhms = around(s.peakfwhms, 2)
 
     def hide_ch(self):
@@ -420,25 +431,151 @@ class AnalysisMixin:
                     else:
                         new_alleles.append('OL')
                 s.peakalleles = new_alleles
-            # Height threshold — blank alleles on non-ILS peaks below minimum.
+            # Cross-channel pull-up / pull-down analysis (Track A on raw
+            # signed abif_raw, independent of jBCD Track B).  Always runs on
+            # multi-channel data after binning and ILS stamping and before
+            # height thresholding, stutter filtering, and homozygote filtering
+            # so pure pull-up artifacts are suppressed and partial/pull-down
+            # heights are corrected before downstream calls.
             min_ht = int(s.allele_min_height.value())
+            n_peaks = len(s.peakchannels)
+            if len(s.peakheights_raw) != n_peaks:
+                s.peakheights_raw = array(s.peakheights, dtype=float)
+            else:
+                s.peakheights = s.peakheights_raw.copy()
+            s.peakpullup = ['none'] * n_peaks
+            s.peakpullup_shape = [False] * n_peaks
+            s.peakspu = [0] * n_peaks
+            s.peakheights_corrected = array(s.peakheights_raw, dtype=float)
+            effective_heights = s.peakheights_raw
+            if (len(s.dyerange) >= 2 and n_peaks > 0
+                    and s.abif_raw is not None):
+                # Exclude the primer-front / dye-blob zone from pull-up
+                # calibration and height correction while keeping a safety
+                # buffer left of the first analytical mark (panel min_size -
+                # 20 bp, or first ILS anchor - 15 bp, floored at 45 bp) for
+                # anomalous early migrations.
+                min_pullup_bp = None
+                if (s.should_sizecall
+                        and len(s.peaksizes) == len(s.peakchannels)):
+                    panel_mins = []
+                    if s.panel_data and panel_name in s.panel_data:
+                        for m_info in s.panel_data[panel_name].values():
+                            if (isinstance(m_info, dict)
+                                    and 'min_size' in m_info):
+                                try:
+                                    mv = float(m_info['min_size'])
+                                    if mv > 0.0:
+                                        panel_mins.append(mv)
+                                except (TypeError, ValueError):
+                                    pass
+                    if panel_mins:
+                        first_bp = min(panel_mins)
+                        min_pullup_bp = (
+                            max(45.0, first_bp - 20.0)
+                            if first_bp > 45.0
+                            else max(0.0, first_bp - 10.0)
+                        )
+                    elif s.size_std:
+                        ils_mins = [
+                            float(v) for v in s.size_std
+                            if v is not None and float(v) > 0.0
+                        ]
+                        if ils_mins:
+                            first_ils = min(ils_mins)
+                            min_pullup_bp = (
+                                max(45.0, first_ils - 15.0)
+                                if first_ils > 45.0
+                                else max(0.0, first_ils - 10.0)
+                            )
+
+                raw_channels = {
+                    chnum + 1: array(s.abif_raw[s.udatac[chnum]], dtype=float)
+                    for chnum in s.dyerange
+                }
+                peaks_by_ch = {ch_id: [] for ch_id in raw_channels}
+                for i in range(len(s.peakchannels)):
+                    if (min_pullup_bp is not None
+                            and float(s.peaksizes[i]) < min_pullup_bp):
+                        continue
+                    ch_id = int(s.peakchannels[i])
+                    if ch_id not in peaks_by_ch:
+                        continue
+                    peaks_by_ch[ch_id].append({
+                        'index': i,
+                        'pos': float(s.peakpositions[i]),
+                        'height': float(s.peakheights_raw[i]),
+                        'fwhm': float(s.peakfwhms[i]),
+                        'saturated': (bool(s.peaksaturated[i])
+                                      if i < len(s.peaksaturated) else False),
+                    })
+                pu_res = analyze_pullup(
+                    channels=raw_channels,
+                    peaks_by_channel=peaks_by_ch,
+                    analytical_thresholds=float(min_ht),
+                    ils_channel=ils_channel,
+                    shape_guard=True,
+                )
+                pu_status = ['none'] * n_peaks
+                pu_shape = [False] * n_peaks
+                corr_h = array(s.peakheights_raw, dtype=float)
+                for ch_verdicts in pu_res['peaks'].values():
+                    for v in ch_verdicts:
+                        idx = int(v['index'])
+                        pu_status[idx] = v['status']
+                        pu_shape[idx] = bool(v.get('shape_flag', False))
+                        corr_h[idx] = float(v['corrected_height'])
+                s.peakpullup = pu_status
+                s.peakpullup_shape = pu_shape
+                s.peakspu = [
+                    1 if st in ('pure', 'partial', 'partial_below_rfu') else 0
+                    for st in pu_status
+                ]
+                s.peakheights_corrected = around(corr_h, 2)
+                # Unified A1 height/area policy:
+                # - 'partial': publish pull-up/pull-down corrected height and
+                #   recomputed Gaussian area in Peak Height / Peak Area.
+                # - 'pure', 'partial_below_rfu', 'uncertain', 'none': retain
+                #   measured height and area (raw heights stay in
+                #   s.peakheights_raw for plot label anchoring).
+                s.peakheights = s.peakheights_raw.copy()
+                for idx_p, st_p in enumerate(pu_status):
+                    if st_p == 'partial':
+                        h_corr = float(s.peakheights_corrected[idx_p])
+                        s.peakheights[idx_p] = h_corr
+                        if (idx_p < len(s.peakfwhms)
+                                and idx_p < len(s.peakareas)):
+                            s.peakareas[idx_p] = round(
+                                h_corr * float(s.peakfwhms[idx_p]) * 1.0645,
+                                2,
+                            )
+                effective_heights = s.peakheights_corrected
+                # Suppress pure pull-up and partial-below-RFU alleles on
+                # non-ILS channels so they never leak into stutter filtering,
+                # homozygote calls, CODIS/DDEM export, or profile comparison.
+                s.peakalleles = [
+                    '' if (a != 'ILS' and st in ('pure', 'partial_below_rfu'))
+                    else a
+                    for a, st in zip(s.peakalleles, s.peakpullup)
+                ]
+            # Height threshold — blank alleles on non-ILS peaks below minimum.
             s.peakalleles = [
                 a if (a in ('ILS', 'OL') or float(h) >= min_ht) else ''
-                for a, h in zip(s.peakalleles, s.peakheights)
+                for a, h in zip(s.peakalleles, effective_heights)
             ]
-            # Stutter filtering — runs after binning and ILS stamping.
+            # Stutter filtering — runs after binning, ILS stamping, and pull-up.
             if (s.panel_data and panel_name in s.panel_data
                     and len(s.peaksizes) > 0):
                 s.peakalleles = apply_stutter_filter(
-                    s.peaksizes, s.peakheights, s.peakchannels, s.peakalleles,
-                    s.panel_data[panel_name], s.Dye,)
+                    s.peaksizes, effective_heights, s.peakchannels,
+                    s.peakalleles, s.panel_data[panel_name], s.Dye,)
             # Homozygote minimum height — blank the single allele of a locus
             # when it falls below the threshold after stutter filtering.
             homo_min = int(s.homo_min_height.value())
             if homo_min > 0 and any(s.peakalleles):
                 marker_peaks = {}
                 for i, (allele, ht) in enumerate(
-                        zip(s.peakalleles, s.peakheights)):
+                        zip(s.peakalleles, effective_heights)):
                     if not allele or allele in ('OL', 'ILS') or ':' not in allele:
                         continue
                     marker = allele.split(':', 1)[0]
@@ -466,6 +603,16 @@ class AnalysisMixin:
         headers.append('Peak Size')
         basic_data.append(s.peakalleles)
         headers.append('Allele')
+        # Unified SPU column (always shown): 1 if spectral pull-up/pull-down
+        # was confirmed (pure, partial, partial_below_rfu), 0 otherwise
+        # (none or unconfirmed/uncertain).
+        spu_col = (
+            [int(bool(x)) for x in s.peakspu]
+            if len(s.peakspu) == rowcount
+            else [0] * rowcount
+        )
+        basic_data.append(spu_col)
+        headers.append('SPU')
         # Saturated column (only when some peak clipped): the Height/FWHM/Area
         # of marked peaks are Gaussian-flank estimates, not measured values.
         if len(s.peaksaturated) and bool(npany(s.peaksaturated)):
@@ -490,11 +637,15 @@ class AnalysisMixin:
         # instead: sized peaks on the source tab mean the user asked for
         # sizing, so batch now works with no panel loaded too (e.g. when the
         # samples are only being measured for fragment size).
-        want_sizing = (source.sizecall.isChecked()
-                       or len(source.peaksizes) > 0)
         selected_profile = (
             source.profile_combo.currentData()
             if source.profile_combo is not None else None
+        )
+        want_sizing = (
+            source.sizecall.isChecked()
+            or len(source.peaksizes) > 0
+            or (selected_profile is not None
+                and selected_profile != DEFAULT_PROFILE_NAME)
         )
         params = {
             'height': source.getheight.value(),
@@ -524,7 +675,7 @@ class AnalysisMixin:
                     continue
                 try:
                     self._apply_batch_params(t, params)
-                    self.reanalyse(t)
+                    self.reanalyse(t, explicit_sizecall=True)
                 except Exception:
                     self._batch_failures.append(self.file_tab.tabText(i))
         finally:
@@ -539,9 +690,9 @@ class AnalysisMixin:
         # Copy the source tab's analysis settings onto tab `t` without
         # firing each widget's own reanalyse() slot; the caller runs a
         # single reanalyse() afterwards.
-        widgets = (t.getheight, t.getwidth, t.getprominence, t.gethalfwin,
+        widgets = [t.getheight, t.getwidth, t.getprominence, t.gethalfwin,
                    t.getpkwlen, t.bcd, t.ILS, t.SM, t.sizecall, t.panel_combo,
-                   t.allele_min_height, t.homo_min_height)
+                   t.allele_min_height, t.homo_min_height]
         for w in widgets:
             w.blockSignals(True)
         for cb in t.hidech:
@@ -591,7 +742,7 @@ class AnalysisMixin:
         s.do_BCD = self.sender().isChecked()
         self.reanalyse()
 
-    def reanalyse(self, state=None):
+    def reanalyse(self, state=None, explicit_sizecall=False):
         fq = _fq()
         if not isinstance(state, FileState):
             state = None
@@ -602,6 +753,10 @@ class AnalysisMixin:
         if s.sizecall.isChecked():
             s.should_sizecall = True
             s.sizecall.setChecked(False)
+        elif (not explicit_sizecall
+              and not getattr(self, '_sizing_recovery', False)
+              and len(s.peaksizes) > 0):
+            s.should_sizecall = True
         # If a panel is loaded, sizing must run so allele assignment has
         # fragment sizes to work with. Skip this if we are already in a
         # recovery pass after a sizing error (_sizing_recovery flag set by

@@ -245,3 +245,65 @@ def test_empty_rules_skips_amel_marker():
         dye_names=['blue'],
     )
     assert result == ['AMEL:X', 'AMEL:Y']
+
+
+# ---------------------------------------------------------------------------
+# MARKER:OL peaks as stutter parents
+# ---------------------------------------------------------------------------
+
+
+def test_ol_parent_suppresses_ol_stutter():
+    # Shifted allele / microvariant labelled MARKER:OL acts as stutter parent
+    # for both minus and plus OL stutters within bp windows.
+    result = apply_stutter_filter(
+        peaksizes=np.array([116.6, 120.6, 124.6, 130.6]),
+        peakheights=np.array([100.0, 2000.0, 40.0, 50.0]),
+        peakchannels=np.array([1, 1, 1, 1]),
+        peakalleles=['D3S1358:OL', 'D3S1358:OL', 'D3S1358:OL', 'D3S1358:OL'],
+        panel=_panel(_tetra_rules(minus=0.15, plus=0.05)),
+        dye_names=['blue'],
+    )
+    # -4 bp (5% < 15%) & +4 bp (2% < 5%) suppressed; +10 bp kept
+    assert result == ['', 'D3S1358:OL', '', 'D3S1358:OL']
+
+
+def test_ol_parent_suppresses_binned_stutter_but_keeps_true_allele():
+    # Tall OL allele suppresses a small binned peak in its -4 bp window,
+    # while leaving a balanced heterozygote binned allele untouched.
+    result = apply_stutter_filter(
+        peaksizes=np.array([116.2, 120.6, 124.6]),
+        peakheights=np.array([100.0, 2000.0, 1800.0]),
+        peakchannels=np.array([1, 1, 1]),
+        peakalleles=['D3S1358:13', 'D3S1358:OL', 'D3S1358:15'],
+        panel=_panel(_tetra_rules(minus=0.15, plus=0.05)),
+        dye_names=['blue'],
+    )
+    assert result == ['', 'D3S1358:OL', 'D3S1358:15']
+
+
+def test_suppressed_ol_stutter_does_not_cascade():
+    # 15 suppresses OL stutter at -3.8 bp; the suppressed OL must not
+    # cascade-suppress a smaller peak at -4 bp below it.
+    result = apply_stutter_filter(
+        peaksizes=np.array([116.2, 120.2, 124.0]),
+        peakheights=np.array([20.0, 200.0, 2000.0]),
+        peakchannels=np.array([1, 1, 1]),
+        peakalleles=['D3S1358:OL', 'D3S1358:OL', 'D3S1358:15'],
+        panel=_panel(_tetra_rules(minus=0.15)),
+        dye_names=['blue'],
+    )
+    assert result == ['D3S1358:OL', '', 'D3S1358:15']
+
+
+def test_bare_ol_and_other_marker_ol_are_ignored():
+    # Bare 'OL' (without marker prefix) and another marker's ':OL' must neither
+    # act as parents nor be suppressed for D3S1358.
+    result = apply_stutter_filter(
+        peaksizes=np.array([116.0, 120.0, 124.0]),
+        peakheights=np.array([50.0, 2000.0, 2000.0]),
+        peakchannels=np.array([1, 1, 1]),
+        peakalleles=['D3S1358:13', 'OL', 'vWA:OL'],
+        panel=_panel(_tetra_rules(minus=0.15)),
+        dye_names=['blue'],
+    )
+    assert result == ['D3S1358:13', 'OL', 'vWA:OL']

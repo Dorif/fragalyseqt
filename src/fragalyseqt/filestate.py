@@ -129,6 +129,9 @@ class FileState:
         self.size_std = []
         self.peakpositions = array([])
         self.peakheights = array([])
+        # raw measured heights before pull-up A1 adjustment (used to anchor
+        # peak labels on the raw electropherogram trace)
+        self.peakheights_raw = array([], dtype=float)
         self.peakfwhms = array([])
         self.peakchannels = array([])
         self.peaksizes = array([])
@@ -136,6 +139,15 @@ class FileState:
         # per-peak boolean: True where the peak clipped at the ADC ceiling
         # (height/FWHM/area are then Gaussian-flank estimates, not measured)
         self.peaksaturated = array([], dtype=bool)
+        # per-peak pull-up / pull-down internal status ('none', 'pure',
+        # 'partial', 'partial_below_rfu', 'uncertain'), morphological veto
+        # flag, unified binary SPU indicator (0 = none/uncertain, 1 = pure/
+        # partial/partial_below_rfu), and internal corrected heights used
+        # downstream by allele-threshold / stutter / homozygote filters
+        self.peakpullup = []
+        self.peakpullup_shape = []
+        self.peakspu = []
+        self.peakheights_corrected = array([], dtype=float)
         # allele labels from panel binning
         self.peakalleles = []
         # loaded panel for this tab
@@ -248,11 +260,16 @@ class FileState:
         self.size_std = []
         self.peakpositions = array([])
         self.peakheights = array([])
+        self.peakheights_raw = array([], dtype=float)
         self.peakfwhms = array([])
         self.peakchannels = array([])
         self.peaksizes = array([])
         self.peakareas = array([])
         self.peaksaturated = array([], dtype=bool)
+        self.peakpullup = []
+        self.peakpullup_shape = []
+        self.peakspu = []
+        self.peakheights_corrected = array([], dtype=float)
         self.peakalleles = []
         self.panel_data = {}
 

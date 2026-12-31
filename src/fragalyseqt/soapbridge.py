@@ -183,6 +183,8 @@ class SOAPBridge(QObject):
                            if i < len(s.peaksizes) else float('nan'))
                 allele = (s.peakalleles[i]
                           if i < len(s.peakalleles) else '')
+                spu = (int(bool(s.peakspu[i]))
+                       if i < len(s.peakspu) else 0)
                 saturated = (bool(s.peaksaturated[i])
                              if i < len(s.peaksaturated) else False)
                 peaks.append({
@@ -194,6 +196,7 @@ class SOAPBridge(QObject):
                     'fwhm': float(s.peakfwhms[i]),
                     'area': float(s.peakareas[i]),
                     'allele': allele,
+                    'spu': spu,
                     'saturated': saturated,
                 })
             return peaks
@@ -451,7 +454,7 @@ class SOAPBridge(QObject):
             s.sizecall.setChecked(want_sizing)
             s.sizecall.blockSignals(False)
 
-            self._w.reanalyse(s)
+            self._w.reanalyse(s, explicit_sizecall=True)
             return True
 
         return self._run_in_main_thread(_do)
@@ -796,7 +799,7 @@ class SOAPBridge(QObject):
         s.sizecall.blockSignals(True)
         s.sizecall.setChecked(bool(params['size_call']))
         s.sizecall.blockSignals(False)
-        self._w.reanalyse(s)
+        self._w.reanalyse(s, explicit_sizecall=True)
 
     # ------------------------------------------------------------------
     # Frequency table and reference profile operations

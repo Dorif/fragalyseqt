@@ -269,7 +269,12 @@ def extract_loci(state, valid_loci=CODIS_LOCI):
     if len(state.peaksizes) == 0 or not state.peakalleles:
         return {}
 
-    heights = state.peakheights
+    corr_heights = getattr(state, "peakheights_corrected", None)
+    if (corr_heights is not None
+            and len(corr_heights) == len(state.peakalleles)):
+        heights = corr_heights
+    else:
+        heights = state.peakheights
     by_locus = {}
     for i, label in enumerate(state.peakalleles):
         if not label or label in ("OL", "ILS") or ":" not in label:

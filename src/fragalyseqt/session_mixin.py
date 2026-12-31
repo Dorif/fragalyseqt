@@ -188,13 +188,17 @@ class SessionMixin:
                         bool(s.peaksaturated[i])
                         if i < len(s.peaksaturated) else False
                     )
+                    spu = (
+                        int(bool(s.peakspu[i]))
+                        if i < len(s.peakspu) else 0
+                    )
                     peak_id = db.store_peak_call(PeakCallRecord(
                         run_id=run_id, created_by=created_by, channel=ch,
                         dye_name=dye, position_dp=float(s.peakpositions[i]),
                         position_bp=bp, height=float(s.peakheights[i]),
                         area=float(s.peakareas[i]),
                         fwhm=float(s.peakfwhms[i]),
-                        is_ladder=is_ladder, saturated=saturated,
+                        is_ladder=is_ladder, saturated=saturated, spu=spu,
                     ))
                     # Stutter peaks are cleared to "" by apply_stutter_filter,
                     # so allele_full here is always "MARKER:ALLELE" (two parts).
@@ -298,7 +302,9 @@ class SessionMixin:
         s.Dye = [r['dye_name'] for r in dye_rows]
         s.dyerange = range(len(s.Dye))
         s.udatac, channels, areas, alleles = [], [], [], []
-        pos_dp, pos_bp, heights, fwhms, saturated = [], [], [], [], []
+        pos_dp, pos_bp, heights, fwhms, saturated, spu_vals = (
+            [], [], [], [], [], [],
+        )
         for p in peak_rows:
             pos_dp.append(p['position_dp'])
             pos_bp.append(
@@ -313,6 +319,11 @@ class SessionMixin:
                 if 'saturated' in p.keys() and p['saturated'] is not None
                 else False
             )
+            spu_vals.append(
+                int(bool(p['spu']))
+                if 'spu' in p.keys() and p['spu'] is not None
+                else 0
+            )
             if p['is_ladder']:
                 alleles.append('ILS')
             elif p['id'] in allele_map:
@@ -324,10 +335,12 @@ class SessionMixin:
                 alleles.append('')
         s.peakpositions = nparray(pos_dp)
         s.peakheights = nparray(heights)
+        s.peakheights_raw = nparray(heights, dtype=float)
         s.peakfwhms = nparray(fwhms)
         s.peakchannels = nparray(channels)
         s.peakareas = nparray(areas)
         s.peaksaturated = nparray(saturated, dtype=bool)
+        s.peakspu = spu_vals
         s.peakalleles = alleles
         bp_arr = nparray(pos_bp)
         s.peaksizes = bp_arr if not all(isnan(bp_arr)) else nparray([])
@@ -362,7 +375,8 @@ class SessionMixin:
         for w in ([
             s.profile_combo, s.save_profile_btn,
             s.getheight, s.getwidth, s.getprominence, s.gethalfwin,
-            s.getpkwlen, s.bcd, s.ILS, s.SM, s.sizecall, s.panel_combo,
+            s.getpkwlen, s.bcd,
+            s.ILS, s.SM, s.sizecall, s.panel_combo,
             s.allele_min_height, s.homo_min_height,
             s.batch_btn,
         ] + s.hidech):
@@ -430,8 +444,7 @@ class SessionMixin:
             'panel': panel_name,
             'allele_min_height': int(round(state.allele_min_height.value())),
             'homo_min_height': int(round(state.homo_min_height.value())),
-            'size_call': bool(
-                state.sizecall.isChecked() or len(state.peaksizes) > 0),
+            'size_call': True,
         }
 
     def _apply_analysis_profile_to_state(self, state, params,
@@ -461,12 +474,12 @@ class SessionMixin:
             else:
                 missing.append(f'{key}={val}')
 
-        widgets = (
+        widgets = [
             state.getheight, state.getwidth, state.getprominence,
             state.gethalfwin, state.getpkwlen, state.bcd, state.ILS, state.SM,
             state.sizecall, state.panel_combo, state.allele_min_height,
             state.homo_min_height,
-        )
+        ]
         for w in widgets:
             w.blockSignals(True)
         try:
@@ -491,7 +504,7 @@ class SessionMixin:
                 state.profile_combo, selected_name=profile_name)
 
         if state.abif_raw is not None:
-            self.reanalyse(state)
+            self.reanalyse(state, explicit_sizecall=True)
 
         if missing:
             fq.msgbox(
@@ -521,9 +534,11 @@ class SessionMixin:
             self._populate_profile_combo(
                 state.profile_combo, selected_name=DEFAULT_PROFILE_NAME)
             return
+        params = params_from_row(row)
+        params['size_call'] = True
         self._apply_analysis_profile_to_state(
             state,
-            params_from_row(row),
+            params,
             profile_name=row['name'],
             strict=False,
         )

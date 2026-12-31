@@ -30,6 +30,50 @@ def test_default_params_are_complete_and_valid():
     assert params['size_standard'] == 'GS600LIZ'
     assert params['sizing_method'] == 'Local Southern'
     assert params['size_call'] is False
+    assert 'pullup_filter' not in params
+    assert 'pullup_shape_guard' not in params
+
+
+def test_legacy_profile_without_pullup_keys_normalizes_cleanly():
+    legacy = {
+        'min_height': 100, 'min_width': 4, 'min_prominence': 80,
+        'halfwindow_width': 15, 'peak_window': 51,
+        'baseline_correction': True, 'size_standard': 'GS600LIZ',
+        'sizing_method': 'Local Southern', 'panel': '',
+        'allele_min_height': 120, 'homo_min_height': 250, 'size_call': True,
+    }
+    params = normalize_analysis_params(legacy)
+    assert 'pullup_filter' not in params
+    assert 'pullup_shape_guard' not in params
+    with pytest.raises(ValueError):
+        normalize_analysis_params({'pullup_filter': True})
+    with pytest.raises(ValueError):
+        normalize_analysis_params({'pullup_shape_guard': False})
+
+
+def test_stored_row_with_retired_keys_loads_cleanly(db):
+    import json
+    from fragalyseqt.database import AnalysisProfileRecord
+
+    legacy_json = json.dumps({
+        'min_height': 150, 'min_width': 5, 'min_prominence': 90,
+        'halfwindow_width': 15, 'peak_window': 51,
+        'baseline_correction': True, 'pullup_filter': False,
+        'pullup_shape_guard': False, 'size_standard': 'GS600LIZ',
+        'sizing_method': 'Local Southern', 'panel': '',
+        'allele_min_height': 120, 'homo_min_height': 250, 'size_call': True,
+        'retired_future_key': 'ignored',
+    })
+    pid = db.store_analysis_profile(AnalysisProfileRecord(
+        created_by='tester', name='OldProfile', params_json=legacy_json))
+    row = db.get_analysis_profile(pid)
+    params = params_from_row(row)
+    assert params['min_height'] == 150
+    assert params['min_width'] == 5
+    assert params['baseline_correction'] is True
+    assert 'pullup_filter' not in params
+    assert 'pullup_shape_guard' not in params
+    assert 'retired_future_key' not in params
 
 
 def test_partial_params_are_merged_with_defaults():

@@ -16,25 +16,35 @@ electrophoresis fragment analysis data processing — including **forensic STR g
   (including automatic channel 5/6 dye-label correction for Promega J6 dye-set runs such as
   PowerPlex Fusion 6C in both `.fsa` and `.hid` files), selective channel hiding, non-Latin run
   names, and tolerant parsing of damaged files. Optional baseline correction and denoising are
-  available for noisy or crowded electropherograms. Peak areas are calculated under a Gaussian
-  peak model.
+  available for noisy or crowded electropherograms. Peaks are refined to sub-datapoint precision
+  with Gaussian-flank recovery for saturated (off-scale) peaks, and peak areas are calculated
+  under a Gaussian peak model.
+- **Automatic cross-channel pull-up / pull-down filtering**: Multi-channel runs automatically
+  undergo model-based spectral bleed-through analysis (Goor et al. 2021 LMS + quadratic
+  regression) with a built-in two-stage LoG/Ricker peak-shape guard. Pure pull-up artifacts are
+  suppressed and partial pull-up / pull-down peak heights (and Gaussian peak areas) are corrected
+  before stutter filtering and analytical-threshold allele calling. Every peak table, CSV export,
+  saved session database record, and SOAP `PeakRecord` exposes a unified binary `SPU` (`0`/`1`)
+  flag (`1` for confirmed pull-up/pull-down, `0` otherwise).
 - **Robust sizing & ILS alignment**: Supports Linear, Cubic, and 5th-degree splines, LSQ-weighted
   splines (1st–5th order), pure LSQ sizing, and Global/Local Southern sizing
   (doi: 10.1016/0003-2697(79)90235-5). Automatic ILS ladder alignment handles degraded runs via
-  satellite/blob peak filtering, ratio-of-ratios monotonicity checks, and Needleman-Wunsch global
-  alignment with back-extrapolation; saturated ladder peaks (> 32 000 RFU) are excluded
-  automatically.
+  satellite/blob peak filtering, ratio-of-ratios monotonicity checks, relative-spacing consensus
+  matching, and Needleman-Wunsch global alignment with back-extrapolation; saturated ladder peaks
+  (> 32 000 RFU) are excluded automatically.
 - **Custom size standards**: Add standards manually (`Ctrl+Shift+A`) across DATA1–4
   (Blue/Green/Yellow/Red) and extended channels DATA105–108 (Orange/Purple/Aqua/Brown), or import
   them from GeneMapper/HID `SizeStandardContainer` XML or FragalyseQt `<Ladder>` XML files.
 - **Panel-based allele calling & stutter filtering**: Import panel definitions from GeneMapper
   (`*_Panel*.txt` with optional `*_Bins*.txt` and `*_Stutter*.txt`), GeneMarker (`.xml`), and
   NCBI OSIRIS LadderInfo XML (`<KitData>`). Sized peaks are automatically assigned allele
-  designations or marked `OL` (off-ladder). Stutter filtering is applied automatically when the
-  loaded panel includes stutter ratios (NCBI OSIRIS panels do not include stutter ratios).
-  Configurable **Min. allele height** (default 100 RFU) and **Min. homozygote height**
-  (default 200 RFU) thresholds suppress low-signal allele calls without affecting peak detection
-  or ILS labelling.
+  designations (with virtual-allele flags retained internally and clean labels displayed without
+  `*` suffixes) or marked `OL` (off-ladder). Stutter filtering is applied automatically when the
+  loaded panel includes stutter ratios, supporting multiple minus/plus bp-window rules per locus
+  (e.g. PowerPlex Fusion 6C −4/−2 bp stutters) and allowing locus off-ladder (`MARKER:OL`) peaks
+  to act as stutter parents (NCBI OSIRIS panels do not include stutter ratios). Configurable
+  **Min. allele height** (default 100 RFU) and **Min. homozygote height** (default 200 RFU)
+  thresholds suppress low-signal allele calls without affecting peak detection or ILS labelling.
 - **Forensic STR comparison & statistics**: Compare single-source STR profiles for **identity**
   (RMP / LR) and **kinship** (`Ctrl+Shift+M`) with flexible hypothesis testing (H1 vs H2,
   allowing arbitrary relationship pairs as well as testing against Unrelated), subpopulation
@@ -49,9 +59,10 @@ electrophoresis fragment analysis data processing — including **forensic STR g
   read-only fallback if source files move or change. Reusable analysis parameter presets can be
   saved via the **Settings profile** selector on the control panel.
 - **Flexible export**: Export per-tab or whole-session peak tables to CSV (`Ctrl+E`,
-  `Ctrl+Shift+E`), export internal analysis data for ABI 3500 and SeqStudio files (`Ctrl+I`),
+  `Ctrl+Shift+E`, always including the unified `SPU` column and adding `Saturated` when
+  applicable), export internal analysis data for ABI 3500 and SeqStudio files (`Ctrl+I`),
   and export schema-valid **CODIS CMF 3.2**, **CODIS CMF 3.3**, **CODIS Rapid Import CMF**,
-  and **DDEM 0.9** XML files (`Ctrl+Shift+C`).
+  and **DDEM 0.9** XML files (`Ctrl+Shift+C`, automatically omitting `OL`/`?` calls).
 - **Built-in SOAP 1.1 API**: Integrate with LIMS and laboratory web tools over local HTTP
   (**Settings → SOAP API**).
 - **Non-destructive & multilingual**: Source run files are never modified. The interface
@@ -264,8 +275,9 @@ default).
 ## Batch processing
 
 When multiple files from the same run or reagent kit are open, configure peak detection
-parameters, baseline correction, size standard, sizing method, panel, **Min. allele height**,
-**Min. homozygote height**, **Settings profile**, and channel visibility on one tab, then click
+parameters, baseline correction, size standard, sizing method, panel,
+**Min. allele height**, **Min. homozygote height**, **Settings profile**, and channel visibility
+on one tab, then click
 **Process whole batch** at the bottom of the control panel. All other editable tabs are updated
 with the same settings (including sizing, even when no panel is selected) and reanalysed
 immediately. Any per-tab sizing failures are collected and reported once at the end rather than
@@ -277,6 +289,31 @@ Use **File → Export whole session** (`Ctrl+Shift+E`) to export CSV peak tables
 into a chosen folder. FragalyseQt writes one `.csv` file per tab named after the source
 FSA/HID/FRF file (e.g. `sample.fsa` → `sample.csv`). If two open files share the same base name,
 a numeric suffix is appended (`sample.csv`, `sample_2.csv`, …) to prevent overwriting.
+
+### Interpreting the `SPU` column (Peak Table, CSV, Database, SOAP)
+
+Every peak table, exported CSV, saved session database record (`peak_call.spu`), and SOAP
+`PeakRecord.spu` uses the same binary `SPU` (`0`/`1`) model:
+
+- **`SPU = 0`**: No spectral pull-up/pull-down detected, or unconfirmed (`none` / `uncertain`).
+  `Peak Height` and `Peak Area` hold the raw measured values.
+- **`SPU = 1`**: Confirmed spectral pull-up or pull-down. This value intentionally combines two
+  cases with different `Peak Height`/`Peak Area` and `Allele` semantics:
+  - **Suppressed pure pull-up** (or a partial pull-up whose corrected height drops below the
+    analytical threshold): `Allele` is left blank (`""`), while `Peak Height` and `Peak Area` retain
+    the **raw measured** signal so the physical peak remains visible for review (the peak is
+    excluded from genotype calls, stutter parentage, CODIS/DDEM export, and profile comparison).
+  - **Corrected partial pull-up / pull-down** (remaining above the analytical threshold):
+    `Peak Height` and `Peak Area` already contain the **pull-up-corrected** values (with Gaussian
+    area recomputed from the corrected height), and `Allele` is populated when a panel is loaded
+    and the peak falls within a locus (if the peak is outside panel loci or no panel is selected,
+    `Allele` is blank).
+
+When parsing an exported CSV (or database / SOAP `PeakRecord` rows) from a panel-called run,
+`SPU = 1` peaks inside panel loci are straightforward to distinguish by the `Allele` column:
+non-empty `Allele` indicates a height/area-corrected partial pull-up, whereas blank `Allele`
+indicates a suppressed pure artifact with raw measured height/area (keeping in mind that
+off-locus peaks or runs without a panel also have a blank `Allele`).
 
 ## FragalyseQt hotkeys
 

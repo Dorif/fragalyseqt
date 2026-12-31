@@ -97,11 +97,11 @@ def _make_run(db):
         sizing_method='Local Southern', size_standard='GS600LIZ', panel=''))
 
 
-def _peak(run_id, saturated):
+def _peak(run_id, saturated=False, spu=0):
     return PeakCallRecord(
         run_id=run_id, created_by='t', channel=1, dye_name='FAM',
         position_dp=1234.5, position_bp=100.0, height=2500.0, area=5000.0,
-        fwhm=8.0, is_ladder=False, saturated=saturated)
+        fwhm=8.0, is_ladder=False, saturated=saturated, spu=spu)
 
 
 def test_saturated_flag_roundtrip(db):
@@ -111,6 +111,38 @@ def test_saturated_flag_roundtrip(db):
     rows = db.get_peak_calls_for_run(run_id)
     assert len(rows) == 2
     assert {bool(r['saturated']) for r in rows} == {True, False}
+
+
+def test_spu_flag_roundtrip(db):
+    run_id = _make_run(db)
+    db.store_peak_call(_peak(run_id, spu=1))
+    db.store_peak_call(_peak(run_id, spu=0))
+    rows = db.get_peak_calls_for_run(run_id)
+    assert len(rows) == 2
+    assert {int(r['spu']) for r in rows} == {0, 1}
+
+
+def test_spu_migration_appends_column(db):
+    path = db._conn.execute('PRAGMA database_list').fetchall()[0][2]
+    run_id = _make_run(db)
+    db.store_peak_call(_peak(run_id, spu=1))
+    db._conn.executescript(
+        'DROP VIEW IF EXISTS current_allele_call;'
+        'DROP VIEW IF EXISTS current_peak_call;'
+        'ALTER TABLE peak_call DROP COLUMN spu;')
+    db._conn.commit()
+    db.close()
+    reopened = SQLiteBackend(path)
+    try:
+        rows = reopened.get_peak_calls_for_run(run_id)
+        assert len(rows) == 1
+        assert 'spu' in rows[0]
+        assert int(rows[0]['spu']) == 0
+        reopened.store_peak_call(_peak(run_id, spu=1))
+        spu_vals = [int(r['spu']) for r in reopened.get_peak_calls_for_run(run_id)]
+        assert spu_vals.count(1) == 1 and spu_vals.count(0) == 1
+    finally:
+        reopened.close()
 
 
 def test_saturated_migration_appends_column(db):
