@@ -82,6 +82,28 @@ $(smoke_gui)
   "
 }
 
+test_arch() {
+  container archlinux:latest arch "
+    pacman -Syu --noconfirm --needed base-devel sudo git
+    useradd -m builder
+    echo 'builder ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/builder
+    chmod 440 /etc/sudoers.d/builder
+    runuser -u builder -- bash -euxo pipefail -c '
+      cd /home/builder
+      git clone --depth=1 https://aur.archlinux.org/python-biopython.git
+      cd python-biopython
+      makepkg -si --nocheck --noconfirm
+    '
+    # Install the built package (pulls remaining official dependencies from extra)
+    # plus one Qt binding (declared in optdepends so users can pick PyQt6/PySide6/PyQt5).
+    pacman -U --noconfirm /packages/*.pkg.tar.zst
+    pacman -S --noconfirm --needed python-pyqt6
+$(smoke_gui)
+    pacman -Q fragalyseqt python-biopython python-pyqt6
+    python3 -c 'import sys; sys.path.insert(0, \"/usr/lib\"); import fragalyseqt, Bio; assert fragalyseqt.__file__.startswith(\"/usr/lib/fragalyseqt/\"); print(\"fragalyseqt\", fragalyseqt.__file__, \"Bio\", Bio.__version__)'
+  "
+}
+
 for target in "${TARGETS[@]}"; do
   case "$target" in
     all)
@@ -91,6 +113,7 @@ for target in "${TARGETS[@]}"; do
       test_opensuse
       test_slowroll
       test_altlinux
+      test_arch
       ;;
     ubuntu|deb) test_ubuntu ubuntu:22.04; test_ubuntu ubuntu:24.04 ;;
     ubuntu22.04) test_ubuntu ubuntu:22.04 ;;
@@ -99,6 +122,7 @@ for target in "${TARGETS[@]}"; do
     opensuse|suse|tumbleweed) test_opensuse ;;
     slowroll) test_slowroll ;;
     alt|altlinux) test_altlinux ;;
+    arch|archlinux) test_arch ;;
     *) echo "Unknown target: $target" >&2; exit 2 ;;
   esac
 done

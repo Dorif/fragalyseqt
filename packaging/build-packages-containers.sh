@@ -15,7 +15,7 @@ print(re.search(r'^__version__ = "([^"]+)"$', text, re.MULTILINE).group(1))
 PY
 })"
 
-mkdir -p "$OUT_DIR"/{ubuntu,rpm,altlinux}
+mkdir -p "$OUT_DIR"/{ubuntu,rpm,altlinux,arch}
 
 container() {
   local image=$1 script=$2
@@ -82,12 +82,38 @@ $(rpm_source_tree)
   "
 }
 
+# The Arch Linux package: noarch ('any'), installs FragalyseQt into the
+# version-independent /usr/lib/fragalyseqt/ path (matching DEB/RPM).
+# Runtime depends (including python-biopython from AUR) are not needed at
+# packaging time, so makepkg runs with --nodeps after installing python for
+# bytecode compilation.
+build_arch() {
+  container archlinux:latest '
+    pacman -Syu --noconfirm --needed fakeroot python tar gzip zstd
+    useradd -m builder
+    mkdir -p /home/builder/build "/work/fragalyseqt-$VERSION"
+    cp -r /src/src /src/packaging "/work/fragalyseqt-$VERSION/"
+    cp /src/README.md /src/COPYING /src/LICENSE "/work/fragalyseqt-$VERSION/"
+    tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner \
+      -C /work -czf "/home/builder/build/fragalyseqt-$VERSION.tar.gz" \
+      "fragalyseqt-$VERSION"
+    cp /src/packaging/PKGBUILD /home/builder/build/PKGBUILD
+    chown -R builder:builder /home/builder/build
+    runuser -u builder -- bash -euxo pipefail -c "
+      cd /home/builder/build
+      SOURCE_DATE_EPOCH=\"$SOURCE_DATE_EPOCH\" makepkg -d --noconfirm
+    "
+    cp /home/builder/build/fragalyseqt-*.pkg.tar.zst /out/arch/
+  '
+}
+
 run_target() {
   case "$1" in
-    all) build_ubuntu; build_rpm; build_altlinux ;;
+    all) build_ubuntu; build_rpm; build_altlinux; build_arch ;;
     ubuntu|deb) build_ubuntu ;;
     rpm|fedora|opensuse|suse) build_rpm ;;
     altlinux|alt) build_altlinux ;;
+    arch|archlinux) build_arch ;;
     *) echo "Unknown target: $1" >&2; exit 2 ;;
   esac
 }
@@ -99,4 +125,4 @@ done
 # -print rather than -printf: the latter is a GNU extension that BSD find
 # (macOS) does not have, and under `set -e` it aborted the script *after* a
 # successful build, making a finished set of packages look like a failure.
-find "$OUT_DIR" -type f \( -name '*.deb' -o -name '*.rpm' \) -print | sort
+find "$OUT_DIR" -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.pkg.tar.zst' \) -print | sort

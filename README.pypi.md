@@ -106,7 +106,7 @@ fragalyseqt
 
 ### Installation from pre-built packages
 
-Pre-built DEB and RPM packages are available on the
+Pre-built DEB, RPM, and Arch Linux packages are available on the
 [releases page](https://github.com/Dorif/fragalyseqt/releases).
 
 #### DEB (Debian, Ubuntu 22.04+, Linux Mint and derivatives)
@@ -147,6 +147,24 @@ sudo apt-get install -y ./fragalyseqt-0.5.4-1.altlinux.noarch.rpm
 Alt Linux does not package Biopython, so the package installs it from PyPI during installation to
 stay architecture-independent. Internet access is therefore needed when installing on Alt Linux;
 if PyPI is unreachable, the installer prints the command to run manually.
+
+#### Arch Linux
+
+Arch Linux does not ship Biopython in the official repositories, so install `python-biopython` from
+the AUR first (for example with `yay` or `paru`), together with one supported Qt binding from the
+official repositories (`python-pyqt6`, `pyside6`, or `python-pyqt5`):
+
+```bash
+yay -S python-biopython
+sudo pacman -S python-pyqt6        # or pyside6 / python-pyqt5
+sudo pacman -U ./fragalyseqt-0.5.4-1-any.pkg.tar.zst
+```
+
+All Qt bindings are listed as optional dependencies (`optdepends`) in the package so you can choose
+your preferred Qt backend without forcing a specific one. One Qt binding must be installed to run
+the GUI.
+
+You can also build the package locally from `packaging/PKGBUILD` using `makepkg -si`.
 
 ### Installing from source (Linux / macOS / Windows)
 

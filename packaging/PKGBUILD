@@ -6,38 +6,51 @@ pkgdesc='DNA fragment analysis tool for capillary electrophoresis data (STR/MLPA
 arch=('any')
 url='https://github.com/Dorif/fragalyseqt'
 license=('AGPL-3.0-or-later')
+options=('!debug' '!strip')
 depends=(
-    'python'
-    'python-pyqtgraph'
-    'python-numpy'
-    'python-biopython'
-    'python-scipy'
+    'python>=3.8'
+    'python-pyqtgraph>=0.11.0'
+    # Workaround: Arch's python-pyqtgraph 0.14.0 omits python-colorama from
+    # its depends even though pyqtgraph.util.cprint imports colorama at startup.
+    'python-colorama'
+    'python-numpy>=1.20.0'
+    'python-biopython>=1.58'
+    'python-scipy>=1.5.0'
     'python-charset-normalizer'
-    'python-platformdirs'
-    'python-pyqt5'
+    'python-platformdirs>=2.0'
 )
 optdepends=(
-    'python-pyqt6: Qt6 backend (alternative to PyQt5)'
-    'pyside6: PySide6 backend (alternative to PyQt5)'
+    'python-pyqt6: Qt6 backend (recommended; install one Qt binding to run the GUI)'
+    'pyside6: PySide6 backend (alternative Qt6 binding)'
+    'python-pyqt5: Qt5 backend (alternative Qt5 binding)'
     'python-zeep: SOAP API test client (contrib/soap_test_client.py)'
-)
-makedepends=(
-    'python-build'
-    'python-installer'
-    'python-wheel'
-    'python-setuptools'
 )
 source=("$pkgname-$pkgver.tar.gz::https://github.com/Dorif/fragalyseqt/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('SKIP')
 
-build() {
-    cd "$pkgname-$pkgver"
-    python -m build --wheel --no-isolation
-}
-
 package() {
     cd "$pkgname-$pkgver"
-    python -m installer --destdir="$pkgdir" dist/*.whl
+
+    # Install into a version-independent private path (matching the DEB and RPM
+    # packages) so Arch's rolling Python minor-version upgrades do not strand
+    # the application in an older site-packages directory.
+    install -dm755 "$pkgdir/usr/lib/fragalyseqt"
+    cp -a src/fragalyseqt/. "$pkgdir/usr/lib/fragalyseqt/"
+    find "$pkgdir/usr/lib/fragalyseqt" -type d -name '__pycache__' -prune -exec rm -rf {} +
+    find "$pkgdir/usr/lib/fragalyseqt" -type f -name '*.pyc' -delete
+    python3 -m compileall -d /usr/lib/fragalyseqt -q "$pkgdir/usr/lib/fragalyseqt"
+    python3 -O -m compileall -d /usr/lib/fragalyseqt -q "$pkgdir/usr/lib/fragalyseqt"
+
+    install -dm755 "$pkgdir/usr/bin"
+    cat > "$pkgdir/usr/bin/fragalyseqt" << 'EOF'
+#!/usr/bin/python3
+import sys
+sys.path.insert(0, '/usr/lib')
+from fragalyseqt.main import main
+main()
+EOF
+    chmod 755 "$pkgdir/usr/bin/fragalyseqt"
+
     install -Dm644 packaging/fragalyseqt.desktop \
         "$pkgdir/usr/share/applications/fragalyseqt.desktop"
     install -Dm644 packaging/fragalyseqt.png \
@@ -46,9 +59,4 @@ package() {
         "$pkgdir/usr/share/doc/$pkgname/README.md"
     install -Dm644 COPYING \
         "$pkgdir/usr/share/licenses/$pkgname/COPYING"
-
-    local site_packages
-    site_packages=$(python -c "import site; print(site.getsitepackages()[0])")
-    python -m compileall -d "$site_packages" -q "$pkgdir/$site_packages/fragalyseqt"
-    python -O -m compileall -d "$site_packages" -q "$pkgdir/$site_packages/fragalyseqt"
 }
